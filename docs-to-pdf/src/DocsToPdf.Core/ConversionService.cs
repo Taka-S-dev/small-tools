@@ -271,13 +271,14 @@ internal sealed class ConversionService : IDisposable
     {
         var dialect = MarkdownDialects.Resolve(request.Path, request.MarkdownStyle);
         var urls = LocalUrls.For(_workDir, request.Path);
-        var page = MarkdownHtml.Build(ReadText(request.Path), request.Path, dialect, MarkdownAssets.ExtractTo(_workDir), urls);
+        var setup = request.MarkdownPage ?? MarkdownPage.Default;
+        var page = MarkdownHtml.Build(ReadText(request.Path), request.Path, dialect, MarkdownAssets.ExtractTo(_workDir), urls, setup);
         string html = Path.Combine(_workDir, $"{id:D5}.html");
         string pdf = PdfPathFor(id);
         File.WriteAllText(html, page.Html);
         try
         {
-            File.WriteAllBytes(pdf, _markdown.Value.Print(html, urls, _timeout, ct));
+            File.WriteAllBytes(pdf, _markdown.Value.Print(html, urls, setup.PrintScale, _timeout, ct));
         }
         finally
         {

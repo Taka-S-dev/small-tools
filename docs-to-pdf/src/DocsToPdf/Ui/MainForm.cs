@@ -253,11 +253,12 @@ internal sealed partial class MainForm : Form
         var range = new ToolStripMenuItem("ページを指定...", null, (_, _) => EditSelected(ColRange)) { ShortcutKeyDisplayString = "F3" };
         var sheets = new ToolStripMenuItem("シートと幅の設定...", null, (_, _) => ChooseSheetsForSelected());
         var markdown = new ToolStripMenuItem("Markdown の書き方");
+        var markdownPage = new ToolStripMenuItem("Markdown のページ設定...", null, (_, _) => ChooseMarkdownPageForSelected());
         var password = new ToolStripMenuItem("パスワードを入力...", null, (_, _) => AskPasswordForSelected());
         var retry = new ToolStripMenuItem("もう一度変換", null, (_, _) => RetrySelected());
         var extract = new ToolStripMenuItem("ページを選んで保存...", null, (_, _) => ExtractSelected());
         var split = new ToolStripMenuItem("分割...", null, (_, _) => SplitSelected());
-        menu.Items.AddRange([rename, range, sheets, markdown, password, retry, extract, split]);
+        menu.Items.AddRange([rename, range, sheets, markdown, markdownPage, password, retry, extract, split]);
         menu.Items.Add(new ToolStripSeparator());
         var remove = new ToolStripMenuItem("削除", null, (_, _) => RemoveSelected()) { ShortcutKeyDisplayString = "Delete" };
         menu.Items.Add(remove);
@@ -279,6 +280,8 @@ internal sealed partial class MainForm : Form
             sheets.Enabled = idle && single?.Converted?.Sheets is not null;
             markdown.Visible = single?.Kind == FileKind.Markdown;
             markdown.Enabled = idle;
+            markdownPage.Visible = single?.Kind == FileKind.Markdown;
+            markdownPage.Enabled = idle;
             markdown.DropDownItems.Clear();
             if (single?.Kind == FileKind.Markdown) markdown.DropDownItems.AddRange(MarkdownStyleItems(single));
             password.Visible = single?.State == EntryState.NeedsPassword;
@@ -335,6 +338,7 @@ internal sealed partial class MainForm : Form
         _preview.PageRotateRequested += RotatePage;
         _preview.ChooseSheetsRequested += ChooseSheets;
         _preview.MarkdownStyleRequested += ShowMarkdownStyleMenu;
+        _preview.MarkdownPageRequested += ChooseMarkdownPage;
         _preview.SplitRequested += Split;
         _preview.ExtractRequested += entry => ExtractPages(entry);
         _preview.PasswordRequested += AskPassword;

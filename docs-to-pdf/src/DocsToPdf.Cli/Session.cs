@@ -7,9 +7,14 @@ namespace DocsToPdf.Cli;
 /// 1 回の実行で使う作業フォルダと変換の仕組み。Dispose で、起動した Office を終了させて作業フォルダを消す。
 /// 中止（Ctrl+C）されたときも Dispose が走るので、Office が残らない。
 /// </summary>
-/// <summary>この実行で変換するときの指定。Small は小さく作るか、Markdown は Markdown の書き方（ファイルごとの指定がないとき）。</summary>
+/// <summary>
+/// この実行で変換するときの指定。Small は小さく作るか。
+/// Markdown は Markdown の書き方、Page は Markdown のページ設定（どちらも、ファイルごとの指定がないとき）。
+/// </summary>
 internal sealed record ConvertDefaults(bool Small, MarkdownStyle Markdown)
 {
+    public MarkdownPage Page { get; init; } = MarkdownPage.Default;
+
     public static readonly ConvertDefaults None = new(false, MarkdownStyle.Auto);
 }
 
@@ -37,11 +42,13 @@ internal sealed class Session : IDisposable
     /// シートや幅の指定つきの依頼を作る。小さく作るかは、この実行の指定に従う。
     /// Markdown の書き方は、ファイルごとの指定（自動でないもの）を、この実行の指定より優先する。
     /// </summary>
-    public ConvertRequest RequestOf(string file, IReadOnlyList<string>? sheets, bool fitWidth, MarkdownStyle markdown = MarkdownStyle.Auto)
+    public ConvertRequest RequestOf(string file, IReadOnlyList<string>? sheets, bool fitWidth, MarkdownStyle markdown = MarkdownStyle.Auto,
+        MarkdownPage? page = null)
     {
         FileEntry.TryGetKind(file, out var kind);
         return new ConvertRequest(file, kind, sheets, fitWidth, null, _defaults.Small,
-            markdown == MarkdownStyle.Auto ? _defaults.Markdown : markdown);
+            markdown == MarkdownStyle.Auto ? _defaults.Markdown : markdown,
+            page is { IsDefault: false } ? page : _defaults.Page);
     }
 
     /// <summary>シートや幅の指定つきで、順に PDF にする。1 つでも失敗すれば、理由を出して null を返す。</summary>

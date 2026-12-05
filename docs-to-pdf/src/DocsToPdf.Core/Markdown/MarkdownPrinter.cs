@@ -38,7 +38,8 @@ internal sealed class MarkdownPrinter : IDisposable
     public MarkdownPrinter(string userDataFolder) => _userDataFolder = userDataFolder;
 
     /// <exception cref="MarkdownPrinterException">WebView2 が使えない、または描けなかった。</exception>
-    public byte[] Print(string htmlPath, LocalUrls urls, TimeSpan timeout, CancellationToken ct)
+    /// <param name="scale">印刷の倍率（1 で等倍）。</param>
+    public byte[] Print(string htmlPath, LocalUrls urls, double scale, TimeSpan timeout, CancellationToken ct)
     {
         _one.Wait(ct);
         try
@@ -49,7 +50,7 @@ internal sealed class MarkdownPrinter : IDisposable
             var done = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
             _context!.Post(async _ =>
             {
-                try { done.TrySetResult(await PrintOnWindowThreadAsync(htmlPath, urls)); }
+                try { done.TrySetResult(await PrintOnWindowThreadAsync(htmlPath, urls, scale)); }
                 catch (Exception ex) { done.TrySetException(ex); }
             }, null);
             try
@@ -177,7 +178,7 @@ internal sealed class MarkdownPrinter : IDisposable
         };
     }
 
-    private async Task<byte[]> PrintOnWindowThreadAsync(string htmlPath, LocalUrls urls)
+    private async Task<byte[]> PrintOnWindowThreadAsync(string htmlPath, LocalUrls urls, double scale)
     {
         var view = _controller!.CoreWebView2;
         // ページと部品は作業フォルダの割り当てから読む。画像は WebResourceRequested で確かめてから渡す（LocalUrls.ResolveImage）
@@ -209,7 +210,8 @@ internal sealed class MarkdownPrinter : IDisposable
         string json = await view.CallDevToolsProtocolMethodAsync("Page.printToPDF", JsonSerializer.Serialize(new
         {
             printBackground = true,
-            preferCSSPageSize = true,
+            preferCSSPageSize = true, // 用紙と余白は HTML の @page（MarkdownPage.Css）に従う
+            scale,
             displayHeaderFooter = false,
             generateDocumentOutline = true,
             generateTaggedPDF = true,

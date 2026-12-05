@@ -12,7 +12,7 @@ internal sealed partial class MainForm
     /// <summary>元に戻すための、ある時点の一覧の写し。並び順と、利用者が決めた値を持つ。</summary>
     private sealed record Snapshot(FileEntry Entry, string Title, string PageRange, IReadOnlyList<string>? Sheets, bool FitWidth,
         IReadOnlyDictionary<int, int> Rotations, int? OutlineDepth, OutlineChanges? OutlineChanges, PageBookmarks? PageBookmarks,
-        Core.Markdown.MarkdownStyle MarkdownStyle);
+        Core.Markdown.MarkdownStyle MarkdownStyle, Core.Markdown.MarkdownPage MarkdownPage);
 
     /// <summary>元に戻す 1 回分。行の写しと、しおりの確認で決めたもの（フォルダの段の名前、全体の段数、フォルダごとにまとめるか）。</summary>
     private sealed record ListState(Snapshot[] Rows, IReadOnlyDictionary<string, string> FolderNames, int? OutlineDepth, bool FolderBookmarks);
@@ -238,7 +238,8 @@ internal sealed partial class MainForm
         entry.Error = null;
         entry.Converted = null;
 
-        var request = new ConvertRequest(entry.Path, entry.Kind, entry.Sheets, entry.FitWidth, entry.Password, _optSmall.Checked, entry.MarkdownStyle);
+        var request = new ConvertRequest(entry.Path, entry.Kind, entry.Sheets, entry.FitWidth, entry.Password, _optSmall.Checked, entry.MarkdownStyle,
+            entry.MarkdownPage);
         _ = ConvertAsync(entry, version, request, pending.Token);
         EntryChanged(entry);
     }
@@ -480,7 +481,7 @@ internal sealed partial class MainForm
 
     private ListState TakeSnapshot() =>
         new(Entries().Select(e => new Snapshot(e, e.Title, e.PageRange, e.Sheets, e.FitWidth, e.Rotations, e.OutlineDepth, e.OutlineChanges, e.PageBookmarks,
-                e.MarkdownStyle)).ToArray(),
+                e.MarkdownStyle, e.MarkdownPage)).ToArray(),
             new Dictionary<string, string>(_folderNames, StringComparer.OrdinalIgnoreCase), _outlineDepth, _folderBookmarks);
 
     /// <summary>一覧を変える操作の直前に呼ぶ。</summary>
@@ -523,7 +524,8 @@ internal sealed partial class MainForm
         foreach (var saved in snapshot)
         {
             var entry = saved.Entry;
-            bool reconvert = entry.FitWidth != saved.FitWidth || !SameSheets(entry.Sheets, saved.Sheets) || entry.MarkdownStyle != saved.MarkdownStyle;
+            bool reconvert = entry.FitWidth != saved.FitWidth || !SameSheets(entry.Sheets, saved.Sheets) || entry.MarkdownStyle != saved.MarkdownStyle
+                || entry.MarkdownPage != saved.MarkdownPage;
             entry.Title = saved.Title;
             entry.PageRange = saved.PageRange;
             entry.Sheets = saved.Sheets;
@@ -533,6 +535,7 @@ internal sealed partial class MainForm
             entry.OutlineChanges = saved.OutlineChanges;
             entry.PageBookmarks = saved.PageBookmarks;
             entry.MarkdownStyle = saved.MarkdownStyle;
+            entry.MarkdownPage = saved.MarkdownPage;
 
             var item = CreateItem(entry);
             _list.Items.Add(item);
@@ -831,6 +834,25 @@ internal sealed partial class MainForm
         entry.Rotations = FileEntry.NoRotations;
         Prepare(entry);
         SetStatus($"{entry.FileName} を {Core.Markdown.MarkdownDialects.Label(style)} の書き方で読み直しています...");
+    }
+
+    private void ChooseMarkdownPageForSelected()
+    {
+        if (SelectedEntries().FirstOrDefault() is { Kind: FileKind.Markdown } entry) ChooseMarkdownPage(entry);
+    }
+
+    private void ChooseMarkdownPage(FileEntry entry)
+    {
+        if (_busy) return;
+        using var dialog = new MarkdownPageDialog(entry.FileName, entry.MarkdownPage);
+        if (dialog.ShowDialog(this) != DialogResult.OK || dialog.Page == entry.MarkdownPage) return;
+        PushUndo();
+        entry.MarkdownPage = dialog.Page;
+        // 用紙や倍率が変わるとページの数も変わるので、前のページ指定と回転は引き継がない
+        entry.PageRange = "";
+        entry.Rotations = FileEntry.NoRotations;
+        Prepare(entry);
+        SetStatus($"{entry.FileName} を {entry.MarkdownPage.Describe()} で作り直しています...");
     }
 
     private void AskPasswordForSelected()

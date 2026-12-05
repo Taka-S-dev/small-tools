@@ -18,6 +18,7 @@ internal sealed record CompositionItem(string Path, string? Root, string Title)
     public OutlineChanges? OutlineChanges { get; init; }
     public PageBookmarks? PageBookmarks { get; init; }
     public MarkdownStyle MarkdownStyle { get; init; }
+    public MarkdownPage MarkdownPage { get; init; } = MarkdownPage.Default;
 
     public static CompositionItem Of(FileEntry e) => new(e.Path, e.Root, e.Title)
     {
@@ -29,6 +30,7 @@ internal sealed record CompositionItem(string Path, string? Root, string Title)
         OutlineChanges = e.OutlineChanges,
         PageBookmarks = e.PageBookmarks,
         MarkdownStyle = e.MarkdownStyle,
+        MarkdownPage = e.MarkdownPage,
     };
 
     /// <summary>この行を、変換した結果に当てて結合する 1 ファイル分にする（フォルダの段は Composition.FoldersOf で付ける）。</summary>
@@ -133,6 +135,13 @@ internal static class CompositionFile
                 Sheets = i.Sheets?.ToList(),
                 FitWidth = i.FitWidth ? true : null,
                 Markdown = i.MarkdownStyle switch { MarkdownStyle.GitHub => "github", MarkdownStyle.Obsidian => "obsidian", _ => null },
+                Page = i.MarkdownPage.IsDefault ? null : new PageDto
+                {
+                    Paper = MarkdownPage.Name(i.MarkdownPage.Paper),
+                    Landscape = i.MarkdownPage.Landscape ? true : null,
+                    Margin = MarkdownPage.Name(i.MarkdownPage.Margin),
+                    Scale = i.MarkdownPage.Scale,
+                },
                 Rotations = i.Rotations.Count == 0 ? null : i.Rotations.ToDictionary(r => r.Key, r => r.Value),
                 BookmarkDepth = i.OutlineDepth,
                 OutlineChanges = i.OutlineChanges is { } c
@@ -208,6 +217,13 @@ internal static class CompositionFile
                         "obsidian" => MarkdownStyle.Obsidian,
                         _ => MarkdownStyle.Auto,
                     },
+                    MarkdownPage = f.Page is { } p
+                        ? new MarkdownPage(
+                            MarkdownPage.TryParsePaper(p.Paper, out var paper) ? paper : MarkdownPaper.A4,
+                            p.Landscape == true,
+                            MarkdownPage.TryParseMargin(p.Margin, out var margin) ? margin : MarkdownMargin.Normal,
+                            p.Scale is >= 10 and <= 200 ? p.Scale.Value : 100)
+                        : MarkdownPage.Default,
                     Rotations = f.Rotations is { Count: > 0 } r
                         ? r.Where(x => x.Key >= 0 && x.Value is 90 or 180 or 270).ToDictionary(x => x.Key, x => x.Value)
                         : FileEntry.NoRotations,
@@ -271,6 +287,8 @@ internal static class CompositionFile
         public bool? FitWidth { get; set; }
         /// <summary>Markdown の書き方（"github" / "obsidian"）。なければ自動。</summary>
         public string? Markdown { get; set; }
+        /// <summary>Markdown のページ設定。なければ標準（A4 縦）。</summary>
+        public PageDto? Page { get; set; }
         public Dictionary<int, int>? Rotations { get; set; }
         public int? BookmarkDepth { get; set; }
         public OutlineChangesDto? OutlineChanges { get; set; }
@@ -354,6 +372,14 @@ internal static class CompositionFile
         int end = rest.IndexOf('\\');
         string host = end < 0 ? rest : rest[..end];
         return host.Length > 0 ? host : "?";
+    }
+
+    private sealed class PageDto
+    {
+        public string? Paper { get; set; }
+        public bool? Landscape { get; set; }
+        public string? Margin { get; set; }
+        public int? Scale { get; set; }
     }
 
     private sealed class FolderNameDto

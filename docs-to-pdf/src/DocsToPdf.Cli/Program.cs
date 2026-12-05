@@ -37,6 +37,25 @@ internal static class Program
         HelpName = "auto|github|obsidian",
         DefaultValueFactory = _ => "auto",
     };
+    private static readonly Option<string> Paper = new("--paper")
+    {
+        Description = "Markdown の用紙（a4 / a3 / b5 / letter。b5 は JIS B5）",
+        HelpName = "a4|a3|b5|letter",
+        DefaultValueFactory = _ => "a4",
+    };
+    private static readonly Option<bool> Landscape = new("--landscape") { Description = "Markdown を横向きにする" };
+    private static readonly Option<string> Margin = new("--margin")
+    {
+        Description = "Markdown の余白（narrow は 10mm、normal は上下 18mm・左右 16mm、wide は 25mm）",
+        HelpName = "narrow|normal|wide",
+        DefaultValueFactory = _ => "normal",
+    };
+    private static readonly Option<int> Scale = new("--scale")
+    {
+        Description = "Markdown の文字の大きさ（%）。画像・表・図も同じ割合で大きく（小さく）なる",
+        HelpName = "%",
+        DefaultValueFactory = _ => 100,
+    };
     private static readonly Option<int> Timeout = new("--timeout")
     {
         Description = "1 ファイルの変換を待つ時間（分）。過ぎると Office を止めて失敗にする",
@@ -51,6 +70,12 @@ internal static class Program
             if (r.GetValueOrDefault<int>() < 1) r.AddError("--timeout は 1 以上の分で指定してください。");
         });
         MarkdownOption.AcceptOnlyFromAmong("auto", "github", "obsidian");
+        Paper.AcceptOnlyFromAmong("a4", "a3", "b5", "letter");
+        Margin.AcceptOnlyFromAmong("narrow", "normal", "wide");
+        Scale.Validators.Add(r =>
+        {
+            if (r.GetValueOrDefault<int>() is < 10 or > 200) r.AddError("--scale は 10 から 200 の % で指定してください。");
+        });
         BookmarkDepth.Validators.Add(r =>
         {
             if (r.GetValueOrDefault<int?>() < 0) r.AddError("--bookmark-depth は 0 以上で指定してください。");
@@ -146,7 +171,7 @@ internal static class Program
             "Word・Excel・PowerPoint・画像・Markdown を、ファイルごとに PDF にする（同じ名前の .pdf を隣に作る）。\n" +
             "1 つにまとめるときは merge、PDF を分けるときは split、ページを抜き出すときは extract を使う。")
         {
-            inputs, output, numbers, BookmarkDepth, Small, MarkdownOption, Force, Timeout, Quiet,
+            inputs, output, numbers, BookmarkDepth, Small, MarkdownOption, Paper, Landscape, Margin, Scale, Force, Timeout, Quiet,
         };
         root.SetAction((result, ct) => ConvertEachAsync(
             result.GetValue(inputs) ?? [], result.GetValue(output), result.GetValue(numbers), result.GetValue(BookmarkDepth),
@@ -159,7 +184,14 @@ internal static class Program
         "github" => MarkdownStyle.GitHub,
         "obsidian" => MarkdownStyle.Obsidian,
         _ => MarkdownStyle.Auto,
-    });
+    })
+    {
+        Page = new MarkdownPage(
+            MarkdownPage.TryParsePaper(result.GetValue(Paper), out var paper) ? paper : MarkdownPaper.A4,
+            result.GetValue(Landscape),
+            MarkdownPage.TryParseMargin(result.GetValue(Margin), out var margin) ? margin : MarkdownMargin.Normal,
+            result.GetValue(Scale)),
+    };
 
     private static async Task<int> ConvertEachAsync(string[] inputs, string? output, bool pageNumbers, int? outlineDepth, ConvertDefaults defaults, bool force,
         int timeoutMinutes, Log log, CancellationToken ct)
@@ -244,7 +276,7 @@ internal static class Program
 
         var command = new Command("merge", "ファイルを PDF にして、ファイルごとのしおりを付けて 1 つに結合する")
         {
-            inputs, output, toc, numbers, dividers, duplex, title, BookmarkDepth, flat, Small, MarkdownOption, allowNetwork, open, Force, Timeout, Quiet,
+            inputs, output, toc, numbers, dividers, duplex, title, BookmarkDepth, flat, Small, MarkdownOption, Paper, Landscape, Margin, Scale, allowNetwork, open, Force, Timeout, Quiet,
         };
         command.SetAction((result, ct) => MergeAsync(
             result.GetValue(inputs)!, result.GetValue(output)!,
@@ -365,7 +397,7 @@ internal static class Program
 
         return await RunAsync(log, timeoutMinutes, defaults with { Small = defaults.Small || composition.Small }, async session =>
         {
-            var requests = items.Select(i => session.RequestOf(i.Path, i.Sheets, i.FitWidth, i.MarkdownStyle)).ToList();
+            var requests = items.Select(i => session.RequestOf(i.Path, i.Sheets, i.FitWidth, i.MarkdownStyle, i.MarkdownPage)).ToList();
             var converted = await session.ConvertAllAsync(requests, ct);
             if (converted is null)
             {

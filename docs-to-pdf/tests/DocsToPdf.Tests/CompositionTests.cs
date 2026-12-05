@@ -24,6 +24,7 @@ public class CompositionTests
                 },
                 PageBookmarks = new PageBookmarks(Sizes, [new AddedBookmark("付録", 2, 2)]),
                 MarkdownStyle = DocsToPdf.Core.Markdown.MarkdownStyle.Obsidian,
+                MarkdownPage = new(DocsToPdf.Core.Markdown.MarkdownPaper.B5, true, DocsToPdf.Core.Markdown.MarkdownMargin.Wide, 110),
             },
             new CompositionItem(b, null, "b"),
         ],
@@ -72,6 +73,8 @@ public class CompositionTests
         Assert.True(item.PageBookmarks!.AppliesTo(Sizes));
         Assert.Equal(new AddedBookmark("付録", 2, 2), item.PageBookmarks.Items.Single());
         Assert.Equal(DocsToPdf.Core.Markdown.MarkdownStyle.Obsidian, item.MarkdownStyle);
+        Assert.Equal(new DocsToPdf.Core.Markdown.MarkdownPage(DocsToPdf.Core.Markdown.MarkdownPaper.B5, true, DocsToPdf.Core.Markdown.MarkdownMargin.Wide, 110),
+            item.MarkdownPage);
 
         var plain = loaded.Items[1];
         Assert.Equal(b, plain.Path);
@@ -83,6 +86,7 @@ public class CompositionTests
         Assert.Null(plain.OutlineChanges);
         Assert.Null(plain.PageBookmarks);
         Assert.Equal(DocsToPdf.Core.Markdown.MarkdownStyle.Auto, plain.MarkdownStyle);
+        Assert.True(plain.MarkdownPage.IsDefault);
     }
 
     [Fact]

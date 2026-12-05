@@ -26,7 +26,9 @@ internal static partial class MarkdownHtml
     /// <param name="Headings">見出しの文字（しおりの名前を確かめるのに使う）。</param>
     public sealed record Result(string Html, string Title, IReadOnlyList<string> Headings);
 
-    public static Result Build(string markdown, string sourcePath, MarkdownDialect dialect, MarkdownAssets assets, LocalUrls urls)
+    /// <param name="page">ページ設定。null なら標準（A4 縦）。</param>
+    public static Result Build(string markdown, string sourcePath, MarkdownDialect dialect, MarkdownAssets assets, LocalUrls urls,
+        MarkdownPage? page = null)
     {
         if (dialect == MarkdownDialect.Obsidian) markdown = StripComments(markdown);
 
@@ -46,7 +48,7 @@ internal static partial class MarkdownHtml
         bool code = document.Descendants<FencedCodeBlock>().Any(b => !IsMermaid(b) && !string.IsNullOrEmpty(b.Info));
         string title = Path.GetFileNameWithoutExtension(sourcePath);
         var headings = document.Descendants<HeadingBlock>().Select(h => PlainText(h.Inline)).Where(t => t.Length > 0).ToList();
-        return new Result(Page(body.ToString(), title, sourcePath, dialect, urls, math, diagrams, code), title, headings);
+        return new Result(Page(body.ToString(), title, sourcePath, dialect, urls, page ?? MarkdownPage.Default, math, diagrams, code), title, headings);
     }
 
     private static string PlainText(Markdig.Syntax.Inlines.ContainerInline? inline)
@@ -109,7 +111,7 @@ internal static partial class MarkdownHtml
         return builder.Build();
     }
 
-    private static string Page(string body, string title, string sourcePath, MarkdownDialect dialect, LocalUrls urls,
+    private static string Page(string body, string title, string sourcePath, MarkdownDialect dialect, LocalUrls urls, MarkdownPage page,
         bool math, bool diagrams, bool code)
     {
         string nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(18));
@@ -130,6 +132,8 @@ internal static partial class MarkdownHtml
         if (math) html.Append("<link rel=\"stylesheet\" href=\"").Append(Attr(Asset("vendor/katex/katex.min.css"))).Append("\">");
         if (code) html.Append("<link rel=\"stylesheet\" href=\"").Append(Attr(Asset("vendor/highlight/github.min.css"))).Append("\">");
         html.Append("<link rel=\"stylesheet\" href=\"").Append(Attr(Asset("markdown.css"))).Append("\">");
+        // 用紙・向き・余白（markdown.css の標準より後に書いて、こちらを使わせる）
+        html.Append("<style>").Append(page.Css()).Append("</style>");
         html.Append("</head><body class=\"").Append(dialect == MarkdownDialect.Obsidian ? "obsidian" : "github").Append("\">");
         html.Append(body);
         void Script(string path) =>

@@ -141,6 +141,7 @@ internal sealed partial class MainForm
                 OutlineChanges = item.OutlineChanges,
                 PageBookmarks = item.PageBookmarks,
                 MarkdownStyle = item.MarkdownStyle,
+                MarkdownPage = item.MarkdownPage,
             });
         }
 

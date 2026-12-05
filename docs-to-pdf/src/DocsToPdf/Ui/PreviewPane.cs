@@ -883,6 +883,8 @@ internal sealed class PreviewPane : UserControl
     public event Action<FileEntry>? ChooseSheetsRequested;
     /// <summary>Markdown の書き方を選ぶ（押したボタンの位置にメニューを出す）。</summary>
     public event Action<FileEntry, Control>? MarkdownStyleRequested;
+    /// <summary>Markdown のページ設定（用紙・向き・余白・文字の大きさ）を選ぶ。</summary>
+    public event Action<FileEntry>? MarkdownPageRequested;
     public event Action<FileEntry>? SplitRequested;
     public event Action<FileEntry>? ExtractRequested;
     public event Action<FileEntry>? PasswordRequested;
@@ -998,6 +1000,7 @@ internal sealed class PreviewPane : UserControl
         if (entry.Kind != FileKind.Markdown) return;
         Button? button = null;
         button = AddAction($"書き方: {Core.Markdown.MarkdownDialects.Label(entry.MarkdownStyle)} ▾", () => MarkdownStyleRequested?.Invoke(entry, button!));
+        AddAction($"ページ: {entry.MarkdownPage.Describe()}...", () => MarkdownPageRequested?.Invoke(entry));
     }
 
     private Button AddAction(string text, Action onClick)

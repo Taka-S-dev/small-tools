@@ -87,7 +87,8 @@ internal sealed record ConvertRequest(
     bool FitWidth,
     string? Password,
     bool Small = false,
-    MarkdownStyle MarkdownStyle = MarkdownStyle.Auto);
+    MarkdownStyle MarkdownStyle = MarkdownStyle.Auto,
+    MarkdownPage? MarkdownPage = null);
 
 /// <summary>変換の結果。成功なら Pdf、失敗なら Error が入る。</summary>
 internal sealed record ConvertOutcome(ConvertedPdf? Pdf, SourceStamp? Stamp, string? Error, bool NeedsPassword)
@@ -173,6 +174,8 @@ internal sealed class FileEntry
     public bool FitWidth { get; set; }
     /// <summary>Markdown をどの書き方として読むか。</summary>
     public MarkdownStyle MarkdownStyle { get; set; }
+    /// <summary>Markdown のページ設定（用紙・向き・余白・倍率）。</summary>
+    public MarkdownPage MarkdownPage { get; set; } = MarkdownPage.Default;
     public string? Password { get; set; }
     /// <summary>利用者が回したページ。0 始まりのページ番号 → 右回りの角度（90 / 180 / 270）。</summary>
     public IReadOnlyDictionary<int, int> Rotations { get; set; } = NoRotations;

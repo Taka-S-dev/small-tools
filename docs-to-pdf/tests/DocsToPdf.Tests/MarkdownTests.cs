@@ -282,6 +282,44 @@ public sealed class MarkdownTests : IDisposable
     }
 
     [Fact]
+    public void Page_setup_becomes_the_page_rule()
+    {
+        Assert.Equal("@page { size: 210mm 297mm; margin: 18mm 16mm; }", MarkdownPage.Default.Css());
+        var page = new MarkdownPage(MarkdownPaper.A3, true, MarkdownMargin.Narrow, 90);
+        Assert.Equal("@page { size: 420mm 297mm; margin: 10mm 10mm; }", page.Css());
+        Assert.Equal(0.9, page.PrintScale);
+        Assert.Equal("A3 横・余白 狭い・90%", page.Describe());
+        Assert.Equal("A4 縦", MarkdownPage.Default.Describe());
+        Assert.Equal("@page { size: 215.9mm 279.4mm; margin: 25mm 25mm; }", new MarkdownPage(MarkdownPaper.Letter, false, MarkdownMargin.Wide, 100).Css());
+
+        string note = _folder.File("note.md");
+        string html = MarkdownHtml.Build("# t", note, MarkdownDialect.GitHub, MarkdownAssets.ExtractTo(_folder.Path), LocalUrls.For(_folder.Path, note), page).Html;
+        Assert.Contains("<style>@page { size: 420mm 297mm; margin: 10mm 10mm; }</style>", html);
+    }
+
+    [Fact]
+    public async Task Prints_on_the_chosen_paper_and_orientation()
+    {
+        try { CoreWebView2Environment.GetAvailableBrowserVersionString(); }
+        catch (WebView2RuntimeNotFoundException) { Assert.Skip("WebView2 ランタイムがない環境"); }
+
+        string md = _folder.File("wide.md");
+        File.WriteAllText(md, "# 横長\n\n本文");
+        string work = Directory.CreateDirectory(_folder.File("work")).FullName;
+        using (var service = new ConversionService(work))
+        {
+            var request = new ConvertRequest(md, FileKind.Markdown, null, false, null,
+                MarkdownPage: new MarkdownPage(MarkdownPaper.A3, true, MarkdownMargin.Narrow, 80));
+            var outcome = await service.ConvertAsync(request, null, TestContext.Current.CancellationToken);
+
+            Assert.Null(outcome.Error);
+            var size = outcome.Pdf!.PageSizes[0];
+            Assert.Equal(1190.55, size.Width, 0);  // A3 横 = 420mm
+            Assert.Equal(841.89, size.Height, 0);  // 297mm
+        }
+    }
+
+    [Fact]
     public void FixOutline_undoes_a_doubled_heading_only()
     {
         IReadOnlyList<OutlineNode> outline =

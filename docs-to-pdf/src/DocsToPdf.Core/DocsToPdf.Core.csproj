@@ -30,6 +30,17 @@
     <PackageReference Include="PDFsharp" Version="[6.2.4]" />
     <!-- PDFsharp 6.2.4 が引き込む 8.0.1 には既知の脆弱性があるため、修正済みの版で上書きする -->
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="11.0.0" />
+    <!-- Markdown を HTML にする（GitHub の書き方の表・コールアウト・数式・図など）。BSD-2-Clause -->
+    <PackageReference Include="Markdig" Version="1.6.0" />
+    <!-- Markdown を描いて PDF にする（Edge と同じ描画部品。Windows 10/11 に入っている実行環境を使う）。BSD-3-Clause -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+  </ItemGroup>
+  <ItemGroup>
+    <!--
+      Markdown を描く見た目と部品（コードの色分け・数式・図の script、アイコン）。exe に埋め込み、作業フォルダへ書き出して使う。
+      それぞれのライセンスは、同じフォルダの LICENSE.txt。
+    -->
+    <EmbeddedResource Include="Markdown\Assets\**\*" LogicalName="md-assets/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

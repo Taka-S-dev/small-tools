@@ -1,10 +1,11 @@
 # Docs to PDF
 
-Word・Excel・PowerPoint・PDF・画像をまとめて、しおり付きの 1 つの PDF にする Windows 用ツール。
+Word・Excel・PowerPoint・PDF・画像・Markdown をまとめて、しおり付きの 1 つの PDF にする Windows 用ツール。
 結合せずにファイルごとに PDF にすることも、PDF を章やページで分けることもできる。
 画面から使う `DocsToPdf.exe` と、スクリプトや「送る」メニューから使う `DocsToPdfCli.exe` がある。
 
 変換は Microsoft Office（Word・Excel・PowerPoint）本体に任せるため、見た目は Office で「PDF として保存」したときと同じになる。
+Markdown は Windows に入っている Edge と同じ描画部品（WebView2）で描くので、Office がなくても変換できる。
 このツールは Microsoft とは関係がない。Microsoft、Word、Excel、PowerPoint は Microsoft の商標。
 
 ## 使い方
@@ -103,6 +104,25 @@ Word・Excel・PowerPoint・PDF・画像をまとめて、しおり付きの 1 �
 
 元のファイルを直してしおりやページの並びが変わったときは、別の見出しやページに当たらないよう、その手直しや付けたしおりを取り消して知らせる。
 
+## Markdown
+
+`.md` と `.markdown` は、GitHub か Obsidian の書き方で読んで PDF にする。見出しはしおりになる。
+
+| 書き方 | 読むもの |
+|---|---|
+| 共通 | 表（ページをまたぐと見出しの行を繰り返す）、チェックリスト、脚注、取り消し線、コードの色分け、数式（`$...$` と `$$...$$`、KaTeX）、図（` ```mermaid `、Mermaid）、先頭の `---` で囲んだ設定は出さない |
+| GitHub | コールアウト 5 種類（`> [!NOTE]` `[!TIP]` `[!IMPORTANT]` `[!WARNING]` `[!CAUTION]`）、`:tada:` の形の絵文字。1 回の改行は改行にしない |
+| Obsidian | コールアウトの全種類と題名・折りたたみの印（`> [!faq]- 題名`。PDF ではいつも開いて出す）、`[[ノート]]` と `[[ノート#見出し\|表示名]]`（文字で出す）、`![[図.png\|300]]`（保管庫の中から探す）、`==蛍光ペン==`、`%%コメント%%`（出さない）。1 回の改行も改行にする |
+
+どちらで読むかは、ファイルごとに「自動」「GitHub」「Obsidian」から選ぶ（プレビューの上の「書き方」か、右クリックの「Markdown の書き方」）。
+自動では、上のフォルダに Obsidian が作る `.obsidian` フォルダがあれば Obsidian、なければ GitHub として読む。
+コマンドラインでは `--markdown auto|github|obsidian` で選ぶ（保存した一覧にファイルごとの指定があれば、そちらが優先）。
+
+文字コードは UTF-8 として読み、読めなければ Shift_JIS として読む。画像の相対パスは、Markdown のファイルのフォルダから。
+
+Markdown に書かれた HTML の `<script>` は動かさない。人から受け取った Markdown でも安全に変換できるよう、画像は Markdown の近くからだけ読む。Obsidian の保管庫の中なら保管庫全体、Git のリポジトリの中ならリポジトリ全体、どちらでもなければ Markdown のフォルダとその下。ただし、インターネットから落としたファイルと、保管庫やリポジトリがドライブの一番上や利用者のフォルダ（かその上）にあるときは、Markdown のフォルダとその下だけにする。リンク（シンボリックリンク・ジャンクション）をたどった先の画像は読まない。インターネット上の画像、`file:` の URL、ほかのコンピューターの共有フォルダ（`\\サーバー\共有`）は読まない（探しに行くだけで、そのコンピューターへ Windows のサインイン情報が送られるため）。
+描くには Microsoft Edge WebView2 ランタイムが要る（Windows 10/11 には通常入っている。ない環境では理由を出して失敗にする）。
+
 ## 出力の決まり
 
 | 種類 | 出力されるもの | しおり |
@@ -112,6 +132,7 @@ Word・Excel・PowerPoint・PDF・画像をまとめて、しおり付きの 1 �
 | PowerPoint | 非表示でないスライド | スライドのタイトル（PowerPoint が付ける「スライド 3:」の番号は外す） |
 | PDF | そのまま | 元の PDF のしおり |
 | 画像 | A4 の 1 ページに 1 枚（横長なら横向き）。大きければ縮め、小さければ実寸のまま中央に置く。複数ページの TIFF は全ページ | なし |
+| Markdown | A4。表・コールアウト・コードの色分け・数式・図（Mermaid）を描く（[下記](#markdown)） | 見出し |
 
 結合した PDF には、ファイルごとのしおりが付き、その下に上の表のしおりがぶら下がる。結合から外したページを指すしおりは付かない。
 元のファイルのしおりは、段数を決めればその段までにできる（Word の見出し 1 だけ、など）。
@@ -169,6 +190,7 @@ DocsToPdfCli merge 表紙.docx 資料フォルダ 付録.pdf -o まとめ.pdf --
 | `-o, --out <出力.pdf>` | 作る PDF（必須） |
 | `--toc` `--page-numbers` `--dividers` `--duplex` | 目次・ページ番号・中表紙・両面印刷用の白紙 |
 | `--small` | ファイルを小さく作る（画面版の「ファイルサイズを小さくする」と同じ。ファイルごとに PDF にするときにも使える） |
+| `--markdown <auto\|github\|obsidian>` | Markdown の書き方（既定は auto。[上記](#markdown)。ファイルごとに PDF にするときにも使える） |
 | `--title <題名>` | PDF の文書のタイトル（既定は出力のファイル名） |
 | `--bookmark-depth <N>` | 元のファイルのしおりを N 段まで付ける。0 なら付けない（既定はすべて） |
 | `--no-folder-bookmarks` | フォルダを渡しても、しおりをフォルダごとにまとめない（既定ではまとめる。決まりは画面と同じ） |
@@ -248,7 +270,7 @@ DocsToPdf.exe 報告書.pdf --split              「分割」を開く
 
 ## ビルドとテスト
 
-.NET 10 SDK と Microsoft Office が必要（Word / Excel / PowerPoint のうち、変換したい形式のもの）。Windows 10 バージョン 2004 以降で動く。
+.NET 10 SDK と Microsoft Office が必要（Word / Excel / PowerPoint のうち、変換したい形式のもの）。Markdown の変換には Microsoft Edge WebView2 ランタイム（Windows 10/11 には通常入っている）が要る。Windows 10 バージョン 2004 以降で動く。
 コマンドは、このフォルダ（`docs-to-pdf`）で実行する。
 
 ```
@@ -266,7 +288,7 @@ GitHub では、このフォルダを変えて push するたびに、ビルド�
 テストを流して 2 つの exe を作り、SHA-256 の一覧（`SHA256SUMS.txt`）と一緒に Releases に置く（`.github/workflows/docs-to-pdf-release.yml`）。
 タグの版と csproj の `Version` が違うときは、何も公開せずに止まる。`2.1.0-beta.1` のように後ろに印がある版は、試験版として出す。
 
-テストは Office を使わない部分（ページ指定、結合、分割、ファイルごとの保存とその名前の決め方、しおり、目次、ページ番号、ページの回転、画像の変換、ファイルの集め方と種類の判定、マクロの取り除き、確認の画面で止まったかの判定、Office を止めてよいかの判定）を確かめる。
+テストは Office を使わない部分（ページ指定、結合、分割、ファイルごとの保存とその名前の決め方、しおり、目次、ページ番号、ページの回転、画像の変換、ファイルの集め方と種類の判定、マクロの取り除き、確認の画面で止まったかの判定、Office を止めてよいかの判定、Markdown の読み方と、WebView2 があれば PDF に描くところまで）を確かめる。
 Office での変換は、実際の Office がないと確かめられないため含めていない。
 
 ## 構成
@@ -282,6 +304,8 @@ Office での変換は、実際の Office がないと確かめられないた�
 | `src/DocsToPdf.Core/PdfInfo.cs` | PDF のページの大きさとしおりの読み取り |
 | `src/DocsToPdf.Core/ImagePdf.cs` | 画像から PDF を作る |
 | `src/DocsToPdf.Core/PdfImages.cs` | PDF の中の写真を縮めて入れ直す（PowerPoint を小さく作るとき） |
+| `src/DocsToPdf.Core/Markdown/` | Markdown を HTML にし（`MarkdownHtml.cs`、コールアウトは `Callouts.cs`、Obsidian のリンクは `WikiLinks.cs`）、WebView2 で PDF にする（`MarkdownPrinter.cs`） |
+| `src/DocsToPdf.Core/Markdown/Assets/` | Markdown の見た目（`markdown.css`）、描く前の処理（`render.js`）、コードの色分け・数式・図の部品とアイコン（それぞれのライセンスは同じフォルダの `LICENSE.txt`） |
 | `src/DocsToPdf.Core/PageRange.cs` | 「1-3,5」のようなページ指定 |
 | `src/DocsToPdf.Core/InputFiles.cs` | 渡されたファイルとフォルダから、扱えるファイルを集める |
 | `src/DocsToPdf.Core/Composition.cs` | 一覧の保存（`.docstopdf`）の読み書きと、保存した一覧から結合する 1 ファイル分を作る |
@@ -303,6 +327,10 @@ Office での変換は、実際の Office がないと確かめられないた�
 - PDFsharp 6.2.4（MIT）。6.5.0 から AGPL になり、実行時にライセンス検証が入ったため 6.2.x に固定している
 - System.Security.Cryptography.Pkcs。PDFsharp 6.2.4 が引き込む版に既知の脆弱性があるため、修正済みの版を直接参照して上書きしている
 - System.CommandLine 2.0.6（MIT）。コマンドライン版の引数の解析、ヘルプ、Ctrl+C での中止
+- Markdig 1.6.0（BSD-2-Clause）。Markdown を HTML にする
+- Microsoft.Web.WebView2 1.0.4370.26（BSD-3-Clause）。Markdown を描いて PDF にする
+- exe に埋め込んでいる部品: highlight.js 11.12.0（BSD-3-Clause）、KaTeX 0.19.1（MIT）、Mermaid 12.3.0（MIT）、Primer Octicons 19.42.0（MIT）、Lucide 1.77.0（ISC）。npm の公開ハッシュと照らしてから入れた。版は、出てから 2 週間以上たったものを選んでいる
+- 使っている部品とライセンスの本文は [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
 - テストのみ: xUnit v3、Microsoft.NET.Test.Sdk
 
 ## ライセンス

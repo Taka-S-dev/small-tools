@@ -1,4 +1,5 @@
 using DocsToPdf.Core;
+using DocsToPdf.Core.Markdown;
 
 namespace DocsToPdf.Cli;
 
@@ -6,18 +7,23 @@ namespace DocsToPdf.Cli;
 /// 1 回の実行で使う作業フォルダと変換の仕組み。Dispose で、起動した Office を終了させて作業フォルダを消す。
 /// 中止（Ctrl+C）されたときも Dispose が走るので、Office が残らない。
 /// </summary>
+/// <summary>この実行で変換するときの指定。Small は小さく作るか、Markdown は Markdown の書き方（ファイルごとの指定がないとき）。</summary>
+internal sealed record ConvertDefaults(bool Small, MarkdownStyle Markdown)
+{
+    public static readonly ConvertDefaults None = new(false, MarkdownStyle.Auto);
+}
+
 internal sealed class Session : IDisposable
 {
     private readonly TempWorkspace _workspace;
     private readonly ConversionService _service;
     private readonly Log _log;
-    private readonly bool _small;
+    private readonly ConvertDefaults _defaults;
 
-    /// <param name="small">Word・Excel・PowerPoint・画像を小さく作る（ConvertRequest.Small）。</param>
-    public Session(TimeSpan timeoutPerFile, Log log, bool small = false)
+    public Session(TimeSpan timeoutPerFile, Log log, ConvertDefaults? defaults = null)
     {
         _log = log;
-        _small = small;
+        _defaults = defaults ?? ConvertDefaults.None;
         TempWorkspace.CleanupStale(); // 前に異常終了したときの残りを片付ける
         _workspace = TempWorkspace.Create();
         _service = new ConversionService(_workspace.FolderPath, timeoutPerFile);
@@ -27,11 +33,15 @@ internal sealed class Session : IDisposable
     public Task<IReadOnlyList<ConvertedPdf>?> ConvertAllAsync(IReadOnlyList<string> files, CancellationToken ct) =>
         ConvertAllAsync(files.Select(RequestOf).ToList(), ct);
 
-    /// <summary>シートや幅の指定つきの依頼を作る（小さく作るかは、この実行の指定に従う）。</summary>
-    public ConvertRequest RequestOf(string file, IReadOnlyList<string>? sheets, bool fitWidth)
+    /// <summary>
+    /// シートや幅の指定つきの依頼を作る。小さく作るかは、この実行の指定に従う。
+    /// Markdown の書き方は、ファイルごとの指定（自動でないもの）を、この実行の指定より優先する。
+    /// </summary>
+    public ConvertRequest RequestOf(string file, IReadOnlyList<string>? sheets, bool fitWidth, MarkdownStyle markdown = MarkdownStyle.Auto)
     {
         FileEntry.TryGetKind(file, out var kind);
-        return new ConvertRequest(file, kind, sheets, fitWidth, null, _small);
+        return new ConvertRequest(file, kind, sheets, fitWidth, null, _defaults.Small,
+            markdown == MarkdownStyle.Auto ? _defaults.Markdown : markdown);
     }
 
     /// <summary>シートや幅の指定つきで、順に PDF にする。1 つでも失敗すれば、理由を出して null を返す。</summary>

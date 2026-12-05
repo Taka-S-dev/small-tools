@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using System.Text;
+using DocsToPdf.Core.Markdown;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.IO;
 
@@ -9,6 +11,7 @@ namespace DocsToPdf.Core;
 /// ファイルを PDF にして作業フォルダに置く。アプリが動いている間ずっと使い回す。
 /// Word / Excel / PowerPoint は COM が STA スレッドを必要とするので、専用のスレッドで 1 件ずつ順に処理する。
 /// PDF と画像は Office を使わないので、別のスレッドで並行して処理する。
+/// Markdown は WebView2（MarkdownPrinter）で描く。Office は使わないが、描く窓は 1 つなので 1 件ずつ順になる。
 /// 依頼が途切れたらすぐ Office を終了させ、次の依頼でまた起動する。
 /// </summary>
 internal sealed class ConversionService : IDisposable
@@ -27,12 +30,15 @@ internal sealed class ConversionService : IDisposable
     private readonly string _workDir;
     private readonly TimeSpan _timeout;
     private int _nextId;
+    private readonly Lazy<MarkdownPrinter> _markdown;
 
     public ConversionService(string workDir, TimeSpan? timeoutPerFile = null)
     {
         _workDir = workDir;
         OfficeLedger.Use(workDir);
         _timeout = timeoutPerFile ?? TimeSpan.FromMinutes(5);
+        // WebView2 の作業フォルダも作業フォルダの中に置き、終わったら一緒に消す（利用者のフォルダに残さない）
+        _markdown = new Lazy<MarkdownPrinter>(() => new MarkdownPrinter(Path.Combine(workDir, "webview2")));
         _thread = new Thread(Work) { IsBackground = true, Name = "Office to PDF" };
         _thread.SetApartmentState(ApartmentState.STA);
         _thread.Start();
@@ -46,7 +52,7 @@ internal sealed class ConversionService : IDisposable
     public Task<ConvertOutcome> ConvertAsync(ConvertRequest request, Action? onStarted, CancellationToken cancel)
     {
         int id = Interlocked.Increment(ref _nextId);
-        if (request.Kind is FileKind.Pdf or FileKind.Image)
+        if (request.Kind is FileKind.Pdf or FileKind.Image or FileKind.Markdown)
             return ConvertLightAsync(request, id, onStarted, cancel);
 
         var job = new Job(request, id, onStarted, cancel);
@@ -71,9 +77,12 @@ internal sealed class ConversionService : IDisposable
             {
                 linked.Token.ThrowIfCancellationRequested();
                 onStarted?.Invoke();
-                return Guarded(request, stamp => request.Kind == FileKind.Pdf
-                    ? PreparePdf(request, id, stamp)
-                    : PrepareImage(request, id, stamp));
+                return Guarded(request, stamp => request.Kind switch
+                {
+                    FileKind.Pdf => PreparePdf(request, id, stamp),
+                    FileKind.Markdown => PrepareMarkdown(request, id, stamp, linked.Token),
+                    _ => PrepareImage(request, id, stamp),
+                });
             }, linked.Token).ConfigureAwait(false);
         }
         finally
@@ -258,6 +267,48 @@ internal sealed class ConversionService : IDisposable
         }
     }
 
+    private ConvertOutcome PrepareMarkdown(ConvertRequest request, int id, SourceStamp stamp, CancellationToken ct)
+    {
+        var dialect = MarkdownDialects.Resolve(request.Path, request.MarkdownStyle);
+        var urls = LocalUrls.For(_workDir, request.Path);
+        var page = MarkdownHtml.Build(ReadText(request.Path), request.Path, dialect, MarkdownAssets.ExtractTo(_workDir), urls);
+        string html = Path.Combine(_workDir, $"{id:D5}.html");
+        string pdf = PdfPathFor(id);
+        File.WriteAllText(html, page.Html);
+        try
+        {
+            File.WriteAllBytes(pdf, _markdown.Value.Print(html, urls, _timeout, ct));
+        }
+        finally
+        {
+            TryDelete(html);
+        }
+        if (request.Small) PdfImages.Shrink(pdf, ImagePdf.SmallDpi);
+        var outcome = Finish(pdf, stamp, null);
+        return outcome.Pdf is { } converted
+            ? outcome with { Pdf = converted with { Outline = MarkdownHtml.FixOutline(converted.Outline, page.Headings) } }
+            : outcome;
+    }
+
+    /// <summary>
+    /// 文字のファイルを読む。BOM があればそれに従い、なければ UTF-8 として読む。
+    /// UTF-8 として読めないときは、Windows で以前よく使われた Shift_JIS として読む。
+    /// </summary>
+    internal static string ReadText(string path)
+    {
+        byte[] bytes = File.ReadAllBytes(path);
+        try
+        {
+            using var reader = new StreamReader(new MemoryStream(bytes), new UTF8Encoding(false, throwOnInvalidBytes: true), detectEncodingFromByteOrderMarks: true);
+            return reader.ReadToEnd();
+        }
+        catch (DecoderFallbackException)
+        {
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            return Encoding.GetEncoding(932).GetString(bytes);
+        }
+    }
+
     private ConvertOutcome PrepareImage(ConvertRequest request, int id, SourceStamp stamp)
     {
         string pdf = PdfPathFor(id);
@@ -391,5 +442,6 @@ internal sealed class ConversionService : IDisposable
         if (_shutdown.IsCancellationRequested) return;
         _shutdown.Cancel();
         _thread.Join(TimeSpan.FromSeconds(20));
+        if (_markdown.IsValueCreated) _markdown.Value.Dispose();
     }
 }

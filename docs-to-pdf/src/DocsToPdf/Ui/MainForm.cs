@@ -48,7 +48,7 @@ internal sealed partial class MainForm : Form
         ForeColor = SystemColors.GrayText,
         AllowDrop = true,
         Cursor = Cursors.Hand,
-        Text = "Word・Excel・PowerPoint・PDF・画像のファイルやフォルダを\r\nここにドロップ\r\n\r\n"
+        Text = "Word・Excel・PowerPoint・PDF・画像・Markdown のファイルやフォルダを\r\nここにドロップ\r\n\r\n"
              + "クリックで選ぶ、コピーしたファイルを Ctrl+V で貼り付ける、でも追加できます",
     };
     private readonly Panel _insertMark = new() { Visible = false, BackColor = SystemColors.Highlight };
@@ -252,11 +252,12 @@ internal sealed partial class MainForm : Form
         var rename = new ToolStripMenuItem("しおり名を変更", null, (_, _) => EditSelected(ColTitle)) { ShortcutKeyDisplayString = "F2" };
         var range = new ToolStripMenuItem("ページを指定...", null, (_, _) => EditSelected(ColRange)) { ShortcutKeyDisplayString = "F3" };
         var sheets = new ToolStripMenuItem("シートと幅の設定...", null, (_, _) => ChooseSheetsForSelected());
+        var markdown = new ToolStripMenuItem("Markdown の書き方");
         var password = new ToolStripMenuItem("パスワードを入力...", null, (_, _) => AskPasswordForSelected());
         var retry = new ToolStripMenuItem("もう一度変換", null, (_, _) => RetrySelected());
         var extract = new ToolStripMenuItem("ページを選んで保存...", null, (_, _) => ExtractSelected());
         var split = new ToolStripMenuItem("分割...", null, (_, _) => SplitSelected());
-        menu.Items.AddRange([rename, range, sheets, password, retry, extract, split]);
+        menu.Items.AddRange([rename, range, sheets, markdown, password, retry, extract, split]);
         menu.Items.Add(new ToolStripSeparator());
         var remove = new ToolStripMenuItem("削除", null, (_, _) => RemoveSelected()) { ShortcutKeyDisplayString = "Delete" };
         menu.Items.Add(remove);
@@ -276,6 +277,10 @@ internal sealed partial class MainForm : Form
             range.Enabled = idle && single is not null;
             sheets.Visible = single?.Kind == FileKind.Excel;
             sheets.Enabled = idle && single?.Converted?.Sheets is not null;
+            markdown.Visible = single?.Kind == FileKind.Markdown;
+            markdown.Enabled = idle;
+            markdown.DropDownItems.Clear();
+            if (single?.Kind == FileKind.Markdown) markdown.DropDownItems.AddRange(MarkdownStyleItems(single));
             password.Visible = single?.State == EntryState.NeedsPassword;
             password.Enabled = idle;
             retry.Enabled = idle && selected.Any(s => !s.IsBusy);
@@ -329,6 +334,7 @@ internal sealed partial class MainForm : Form
         _preview.PageZoomRequested += ShowPage;
         _preview.PageRotateRequested += RotatePage;
         _preview.ChooseSheetsRequested += ChooseSheets;
+        _preview.MarkdownStyleRequested += ShowMarkdownStyleMenu;
         _preview.SplitRequested += Split;
         _preview.ExtractRequested += entry => ExtractPages(entry);
         _preview.PasswordRequested += AskPassword;

@@ -23,6 +23,7 @@ public class CompositionTests
                     Levels = new Dictionary<string, int> { ["0/0"] = 1 },
                 },
                 PageBookmarks = new PageBookmarks(Sizes, [new AddedBookmark("付録", 2, 2)]),
+                MarkdownStyle = DocsToPdf.Core.Markdown.MarkdownStyle.Obsidian,
             },
             new CompositionItem(b, null, "b"),
         ],
@@ -70,6 +71,7 @@ public class CompositionTests
         Assert.Equal(1, item.OutlineChanges.Levels["0/0"]);
         Assert.True(item.PageBookmarks!.AppliesTo(Sizes));
         Assert.Equal(new AddedBookmark("付録", 2, 2), item.PageBookmarks.Items.Single());
+        Assert.Equal(DocsToPdf.Core.Markdown.MarkdownStyle.Obsidian, item.MarkdownStyle);
 
         var plain = loaded.Items[1];
         Assert.Equal(b, plain.Path);
@@ -80,6 +82,7 @@ public class CompositionTests
         Assert.Null(plain.OutlineDepth);
         Assert.Null(plain.OutlineChanges);
         Assert.Null(plain.PageBookmarks);
+        Assert.Equal(DocsToPdf.Core.Markdown.MarkdownStyle.Auto, plain.MarkdownStyle);
     }
 
     [Fact]

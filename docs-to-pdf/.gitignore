@@ -3,6 +3,7 @@
 /*
 !/.gitignore
 !/README.md
+!/THIRD-PARTY-NOTICES.md
 !/Directory.Build.props
 !/DocsToPdf.slnx
 !/src/

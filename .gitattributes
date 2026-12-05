@@ -17,3 +17,7 @@
 *.ico     binary
 *.png     binary
 *.pdf     binary
+
+# 取ってきた部品は、確かめたときのバイトのまま持つ（改行を変えない）
+docs-to-pdf/src/DocsToPdf.Core/Markdown/Assets/vendor/** -text
+docs-to-pdf/src/DocsToPdf.Core/Markdown/Assets/icons/** -text

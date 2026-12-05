@@ -17,6 +17,15 @@
     <EnableSourceLink>false</EnableSourceLink>
     <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+
+    <!--
+      1 つの exe にまとめるとき（PublishSingleFile）は、WebView2 の読み込み部品（WebView2Loader.dll）も exe に入れる。
+      WebView2 のパッケージが CPU の種類ごとに出力へ写す読み込み部品と、部品の説明（.xml）は出さない
+      （.NET のパッケージの仕組みで、使う CPU の分だけが別に入る）。
+    -->
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <WebView2NeverCopyLoaderDllToOutputDirectory>true</WebView2NeverCopyLoaderDllToOutputDirectory>
+    <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
   </PropertyGroup>
 
   <!-- 配布する Release ビルドにはデバッグ情報（pdb）を付けない -->

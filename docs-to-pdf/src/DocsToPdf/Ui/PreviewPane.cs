@@ -881,6 +881,8 @@ internal sealed class PreviewPane : UserControl
     public event Action<FileEntry, int>? PageZoomRequested;
     public event Action<FileEntry, int, int>? PageRotateRequested;
     public event Action<FileEntry>? ChooseSheetsRequested;
+    /// <summary>Markdown の書き方を選ぶ（押したボタンの位置にメニューを出す）。</summary>
+    public event Action<FileEntry, Control>? MarkdownStyleRequested;
     public event Action<FileEntry>? SplitRequested;
     public event Action<FileEntry>? ExtractRequested;
     public event Action<FileEntry>? PasswordRequested;
@@ -957,6 +959,7 @@ internal sealed class PreviewPane : UserControl
                     AddAction("もう一度変換", () => RetryRequested?.Invoke(entry));
                     if (entry.Sheets is not null)
                         AddAction("シートの選択を解除", () => ResetSheetsRequested?.Invoke(entry));
+                    AddMarkdownStyleAction(entry);
                 }
                 break;
 
@@ -980,6 +983,7 @@ internal sealed class PreviewPane : UserControl
                     AddAction("分割...", () => SplitRequested?.Invoke(entry));
                     if (entry.Kind == FileKind.Excel && pdf.Sheets is not null)
                         AddAction("シートと幅の設定...", () => ChooseSheetsRequested?.Invoke(entry));
+                    AddMarkdownStyleAction(entry);
                     if (used != pdf.PageCount)
                         AddAction("すべてのページを使う", () => UseAllPagesRequested?.Invoke(entry));
                 }
@@ -988,7 +992,15 @@ internal sealed class PreviewPane : UserControl
         _actions.ResumeLayout();
     }
 
-    private void AddAction(string text, Action onClick)
+    /// <summary>Markdown なら「書き方: ○○ ▾」のボタンを足す（押すと選ぶメニューが出る）。</summary>
+    private void AddMarkdownStyleAction(FileEntry entry)
+    {
+        if (entry.Kind != FileKind.Markdown) return;
+        Button? button = null;
+        button = AddAction($"書き方: {Core.Markdown.MarkdownDialects.Label(entry.MarkdownStyle)} ▾", () => MarkdownStyleRequested?.Invoke(entry, button!));
+    }
+
+    private Button AddAction(string text, Action onClick)
     {
         var button = new Button
         {
@@ -1001,5 +1013,6 @@ internal sealed class PreviewPane : UserControl
         // 操作の結果この見出しが作り直され、押されたボタン自身が破棄されるので、処理はイベントを抜けてから行う
         button.Click += (_, _) => BeginInvoke(onClick);
         _actions.Controls.Add(button);
+        return button;
     }
 }

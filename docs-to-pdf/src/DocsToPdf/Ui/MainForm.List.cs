@@ -11,7 +11,8 @@ internal sealed partial class MainForm
 
     /// <summary>元に戻すための、ある時点の一覧の写し。並び順と、利用者が決めた値を持つ。</summary>
     private sealed record Snapshot(FileEntry Entry, string Title, string PageRange, IReadOnlyList<string>? Sheets, bool FitWidth,
-        IReadOnlyDictionary<int, int> Rotations, int? OutlineDepth, OutlineChanges? OutlineChanges, PageBookmarks? PageBookmarks);
+        IReadOnlyDictionary<int, int> Rotations, int? OutlineDepth, OutlineChanges? OutlineChanges, PageBookmarks? PageBookmarks,
+        Core.Markdown.MarkdownStyle MarkdownStyle);
 
     /// <summary>元に戻す 1 回分。行の写しと、しおりの確認で決めたもの（フォルダの段の名前、全体の段数、フォルダごとにまとめるか）。</summary>
     private sealed record ListState(Snapshot[] Rows, IReadOnlyDictionary<string, string> FolderNames, int? OutlineDepth, bool FolderBookmarks);
@@ -237,7 +238,7 @@ internal sealed partial class MainForm
         entry.Error = null;
         entry.Converted = null;
 
-        var request = new ConvertRequest(entry.Path, entry.Kind, entry.Sheets, entry.FitWidth, entry.Password, _optSmall.Checked);
+        var request = new ConvertRequest(entry.Path, entry.Kind, entry.Sheets, entry.FitWidth, entry.Password, _optSmall.Checked, entry.MarkdownStyle);
         _ = ConvertAsync(entry, version, request, pending.Token);
         EntryChanged(entry);
     }
@@ -478,7 +479,8 @@ internal sealed partial class MainForm
     }
 
     private ListState TakeSnapshot() =>
-        new(Entries().Select(e => new Snapshot(e, e.Title, e.PageRange, e.Sheets, e.FitWidth, e.Rotations, e.OutlineDepth, e.OutlineChanges, e.PageBookmarks)).ToArray(),
+        new(Entries().Select(e => new Snapshot(e, e.Title, e.PageRange, e.Sheets, e.FitWidth, e.Rotations, e.OutlineDepth, e.OutlineChanges, e.PageBookmarks,
+                e.MarkdownStyle)).ToArray(),
             new Dictionary<string, string>(_folderNames, StringComparer.OrdinalIgnoreCase), _outlineDepth, _folderBookmarks);
 
     /// <summary>一覧を変える操作の直前に呼ぶ。</summary>
@@ -521,7 +523,7 @@ internal sealed partial class MainForm
         foreach (var saved in snapshot)
         {
             var entry = saved.Entry;
-            bool reconvert = entry.FitWidth != saved.FitWidth || !SameSheets(entry.Sheets, saved.Sheets);
+            bool reconvert = entry.FitWidth != saved.FitWidth || !SameSheets(entry.Sheets, saved.Sheets) || entry.MarkdownStyle != saved.MarkdownStyle;
             entry.Title = saved.Title;
             entry.PageRange = saved.PageRange;
             entry.Sheets = saved.Sheets;
@@ -530,6 +532,7 @@ internal sealed partial class MainForm
             entry.OutlineDepth = saved.OutlineDepth;
             entry.OutlineChanges = saved.OutlineChanges;
             entry.PageBookmarks = saved.PageBookmarks;
+            entry.MarkdownStyle = saved.MarkdownStyle;
 
             var item = CreateItem(entry);
             _list.Items.Add(item);
@@ -785,6 +788,49 @@ internal sealed partial class MainForm
         entry.PageRange = "";
         entry.Rotations = FileEntry.NoRotations;
         Prepare(entry);
+    }
+
+    /// <summary>Markdown の書き方（自動・GitHub・Obsidian）を選ぶメニューを、owner の下に出す。</summary>
+    private void ShowMarkdownStyleMenu(FileEntry entry, Control owner)
+    {
+        if (_busy) return;
+        var menu = MarkdownStyleMenu(entry);
+        menu.Closed += (_, _) => BeginInvoke(menu.Dispose);
+        menu.Show(owner, new Point(0, owner.Height));
+    }
+
+    private ContextMenuStrip MarkdownStyleMenu(FileEntry entry)
+    {
+        var menu = new ContextMenuStrip();
+        menu.Items.AddRange(MarkdownStyleItems(entry));
+        return menu;
+    }
+
+    private ToolStripItem[] MarkdownStyleItems(FileEntry entry)
+    {
+        string auto = Core.Markdown.MarkdownDialects.VaultRootOf(entry.Path) is null
+            ? "自動（Obsidian の保管庫の外なので GitHub）"
+            : "自動（Obsidian の保管庫の中なので Obsidian）";
+        ToolStripMenuItem Item(string text, Core.Markdown.MarkdownStyle style, string tip) =>
+            new(text, null, (_, _) => SetMarkdownStyle(entry, style)) { Checked = entry.MarkdownStyle == style, ToolTipText = tip };
+        return
+        [
+            Item(auto, Core.Markdown.MarkdownStyle.Auto, "上のフォルダに .obsidian があれば Obsidian の書き方で読みます"),
+            Item("GitHub", Core.Markdown.MarkdownStyle.GitHub, "GitHub の書き方（コールアウトは 5 種類、改行は空行で区切る）"),
+            Item("Obsidian", Core.Markdown.MarkdownStyle.Obsidian, "Obsidian の書き方（[[リンク]]・![[画像]]・==蛍光ペン==・%%コメント%%、1 回の改行も改行にする）"),
+        ];
+    }
+
+    private void SetMarkdownStyle(FileEntry entry, Core.Markdown.MarkdownStyle style)
+    {
+        if (_busy || entry.MarkdownStyle == style) return;
+        PushUndo();
+        entry.MarkdownStyle = style;
+        // 改行の扱いが変わるとページの数も変わるので、前のページ指定と回転は引き継がない
+        entry.PageRange = "";
+        entry.Rotations = FileEntry.NoRotations;
+        Prepare(entry);
+        SetStatus($"{entry.FileName} を {Core.Markdown.MarkdownDialects.Label(style)} の書き方で読み直しています...");
     }
 
     private void AskPasswordForSelected()

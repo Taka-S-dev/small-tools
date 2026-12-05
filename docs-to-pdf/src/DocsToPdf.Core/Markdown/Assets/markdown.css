@@ -1,0 +1,101 @@
+/*
+  Markdown を A4 に印刷するための見た目。
+  英字は Segoe UI、日本語は游ゴシックで出す（日本語のフォントで英字を出すと、\ が ¥ に見える）。
+  body の class（github / obsidian）で、書き方ごとの違い（見出しの線、コールアウトの色など）を分ける。
+*/
+@page { size: A4; margin: 18mm 16mm; }
+
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body {
+  margin: 0;
+  font-family: "Segoe UI", "Yu Gothic UI", "Yu Gothic", Meiryo, sans-serif;
+  font-size: 10.5pt;
+  line-height: 1.7;
+  color: #1f2328;
+  overflow-wrap: anywhere;
+  line-break: strict;
+}
+body > :first-child { margin-top: 0; }
+
+h1, h2, h3, h4, h5, h6 { line-height: 1.3; margin: 1.5em 0 .6em; font-weight: 600; break-after: avoid; }
+h1 { font-size: 20pt; }
+h2 { font-size: 15pt; }
+h3 { font-size: 12.5pt; }
+h4 { font-size: 11pt; }
+h5 { font-size: 10.5pt; }
+h6 { font-size: 10pt; color: #59636e; }
+body.github h1, body.github h2 { padding-bottom: .3em; border-bottom: 1px solid #d1d9e0; }
+
+p, ul, ol, dl, table, pre, blockquote, details { margin: 0 0 1em; }
+p, li { orphans: 2; widows: 2; }
+ul, ol { padding-left: 2em; }
+li + li { margin-top: .25em; }
+a { color: #0969da; text-decoration: none; }
+hr { height: 0; margin: 1.5em 0; border: 0; border-top: 1px solid #d1d9e0; }
+mark { background: #fff8c5; color: inherit; padding: 0 .1em; }
+body.obsidian mark { background: rgba(255, 208, 0, .4); }
+img, svg { max-width: 100%; }
+img { break-inside: avoid; }
+
+/* 表。ページをまたぐときは見出しの行を繰り返す */
+table { border-collapse: collapse; max-width: 100%; }
+thead { display: table-header-group; }
+tr { break-inside: avoid; }
+th, td { border: 1px solid #d1d9e0; padding: 5px 12px; }
+th { font-weight: 600; background: #f6f8fa; }
+body.github tbody tr:nth-child(2n) { background: #f6f8fa; }
+
+/* コード */
+code, kbd, pre { font-family: "Cascadia Mono", Consolas, "BIZ UDGothic", "Yu Gothic", monospace; }
+code { font-size: 88%; padding: .15em .35em; background: #eff1f3; border-radius: 4px; }
+pre { padding: 12px 16px; background: #f6f8fa; border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+pre code { padding: 0; background: none; font-size: 85%; }
+pre code.hljs { padding: 0; background: none; }
+
+/* 引用とコールアウト */
+blockquote { padding: 0 1em; color: #59636e; border-left: .25em solid #d1d9e0; }
+blockquote > :last-child { margin-bottom: 0; }
+blockquote.callout { color: inherit; break-inside: avoid; }
+.callout-title { display: flex; align-items: center; gap: .45em; font-weight: 600; margin-bottom: .4em; }
+.callout-icon { display: inline-flex; flex: none; }
+.callout-icon svg { width: 16px; height: 16px; }
+
+body.github blockquote.callout { padding: .5em 1em; border-left-width: .25em; }
+body.github .callout-icon svg { fill: currentColor; }
+body.github .callout-note { border-left-color: #0969da; } body.github .callout-note .callout-title { color: #0969da; }
+body.github .callout-tip { border-left-color: #1a7f37; } body.github .callout-tip .callout-title { color: #1a7f37; }
+body.github .callout-important { border-left-color: #8250df; } body.github .callout-important .callout-title { color: #8250df; }
+body.github .callout-warning { border-left-color: #9a6700; } body.github .callout-warning .callout-title { color: #9a6700; }
+body.github .callout-caution { border-left-color: #d1242f; } body.github .callout-caution .callout-title { color: #d1242f; }
+
+body.obsidian blockquote.callout { --c: 8, 109, 221; padding: .75em 1em; border: 0; border-radius: 4px; background: rgba(var(--c), .1); }
+body.obsidian blockquote.callout > .callout-title { color: rgb(var(--c)); }
+body.obsidian .callout-icon svg { width: 18px; height: 18px; }
+body.obsidian blockquote.callout-blue { --c: 8, 109, 221; }
+body.obsidian blockquote.callout-cyan { --c: 0, 191, 188; }
+body.obsidian blockquote.callout-green { --c: 8, 185, 78; }
+body.obsidian blockquote.callout-yellow { --c: 224, 172, 0; }
+body.obsidian blockquote.callout-orange { --c: 236, 117, 0; }
+body.obsidian blockquote.callout-red { --c: 233, 49, 71; }
+body.obsidian blockquote.callout-purple { --c: 120, 82, 238; }
+body.obsidian blockquote.callout-gray { --c: 158, 158, 158; }
+
+/* Obsidian のノートへのリンク（PDF の中では飛べないので、色だけを付ける） */
+.internal-link { color: #7852ee; }
+.internal-embed { color: #59636e; }
+
+/* チェックリスト */
+.contains-task-list { list-style: none; padding-left: 1.4em; }
+.task-list-item-checkbox { margin: 0 .4em 0 -1.3em; vertical-align: middle; }
+
+/* 脚注 */
+.footnotes { font-size: 9pt; color: #59636e; }
+.footnotes hr { margin: 1em 0 .5em; }
+
+/* 数式と図 */
+div.math { text-align: center; margin: 0 0 1em; break-inside: avoid; }
+.katex-display { margin: 0; }
+pre.mermaid { padding: 0; background: none; text-align: center; white-space: normal; break-inside: avoid; }
+pre.mermaid svg { height: auto; }
+
+details > summary { font-weight: 600; }

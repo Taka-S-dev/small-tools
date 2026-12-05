@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.Diagnostics;
 using DocsToPdf.Core;
+using DocsToPdf.Core.Markdown;
 
 namespace DocsToPdf.Cli;
 
@@ -30,6 +31,12 @@ internal static class Program
         Description = "ファイルを小さく作る。Word・Excel・PowerPoint は Office の「最小サイズ」で書き出し、画像は解像度を下げる"
             + "（画面で読むには足りるが、印刷の画質は下がる。元が PDF のファイルはそのまま）",
     };
+    private static readonly Option<string> MarkdownOption = new("--markdown")
+    {
+        Description = "Markdown（.md）の書き方。auto は Obsidian の保管庫（上のフォルダに .obsidian がある）の中なら obsidian、ほかは github",
+        HelpName = "auto|github|obsidian",
+        DefaultValueFactory = _ => "auto",
+    };
     private static readonly Option<int> Timeout = new("--timeout")
     {
         Description = "1 ファイルの変換を待つ時間（分）。過ぎると Office を止めて失敗にする",
@@ -43,6 +50,7 @@ internal static class Program
         {
             if (r.GetValueOrDefault<int>() < 1) r.AddError("--timeout は 1 以上の分で指定してください。");
         });
+        MarkdownOption.AcceptOnlyFromAmong("auto", "github", "obsidian");
         BookmarkDepth.Validators.Add(r =>
         {
             if (r.GetValueOrDefault<int?>() < 0) r.AddError("--bookmark-depth は 0 以上で指定してください。");
@@ -135,18 +143,25 @@ internal static class Program
         var numbers = new Option<bool>("--page-numbers") { Description = "各ページの下に「3 / 25」の形でページ番号を入れる" };
 
         var root = new RootCommand(
-            "Word・Excel・PowerPoint・画像を、ファイルごとに PDF にする（同じ名前の .pdf を隣に作る）。\n" +
+            "Word・Excel・PowerPoint・画像・Markdown を、ファイルごとに PDF にする（同じ名前の .pdf を隣に作る）。\n" +
             "1 つにまとめるときは merge、PDF を分けるときは split、ページを抜き出すときは extract を使う。")
         {
-            inputs, output, numbers, BookmarkDepth, Small, Force, Timeout, Quiet,
+            inputs, output, numbers, BookmarkDepth, Small, MarkdownOption, Force, Timeout, Quiet,
         };
         root.SetAction((result, ct) => ConvertEachAsync(
             result.GetValue(inputs) ?? [], result.GetValue(output), result.GetValue(numbers), result.GetValue(BookmarkDepth),
-            result.GetValue(Small), result.GetValue(Force), result.GetValue(Timeout), new Log(result.GetValue(Quiet)), ct));
+            DefaultsOf(result), result.GetValue(Force), result.GetValue(Timeout), new Log(result.GetValue(Quiet)), ct));
         return root;
     }
 
-    private static async Task<int> ConvertEachAsync(string[] inputs, string? output, bool pageNumbers, int? outlineDepth, bool small, bool force,
+    private static ConvertDefaults DefaultsOf(ParseResult result) => new(result.GetValue(Small), result.GetValue(MarkdownOption) switch
+    {
+        "github" => MarkdownStyle.GitHub,
+        "obsidian" => MarkdownStyle.Obsidian,
+        _ => MarkdownStyle.Auto,
+    });
+
+    private static async Task<int> ConvertEachAsync(string[] inputs, string? output, bool pageNumbers, int? outlineDepth, ConvertDefaults defaults, bool force,
         int timeoutMinutes, Log log, CancellationToken ct)
     {
         if (inputs.Length == 0)
@@ -166,7 +181,7 @@ internal static class Program
         var files = found.Where(f => !IsPdf(f)).ToList();
         if (files.Count == 0)
         {
-            log.Error("PDF にするファイルがありません（Word・Excel・PowerPoint・画像が見つかりません）。");
+            log.Error("PDF にするファイルがありません（Word・Excel・PowerPoint・画像・Markdown が見つかりません）。");
             return ExitCodes.Usage;
         }
 
@@ -174,7 +189,7 @@ internal static class Program
         var targets = IndividualPdf.FileNames(files, file => folder ?? Path.GetDirectoryName(file)!);
         if (!CanWrite(targets, force, log)) return ExitCodes.Failure;
 
-        return await RunAsync(log, timeoutMinutes, small, async session =>
+        return await RunAsync(log, timeoutMinutes, defaults, async session =>
         {
             // 変換できたものから順に書き出す（途中で止めても、終わった分は残る）
             int written = 0;
@@ -229,7 +244,7 @@ internal static class Program
 
         var command = new Command("merge", "ファイルを PDF にして、ファイルごとのしおりを付けて 1 つに結合する")
         {
-            inputs, output, toc, numbers, dividers, duplex, title, BookmarkDepth, flat, Small, allowNetwork, open, Force, Timeout, Quiet,
+            inputs, output, toc, numbers, dividers, duplex, title, BookmarkDepth, flat, Small, MarkdownOption, allowNetwork, open, Force, Timeout, Quiet,
         };
         command.SetAction((result, ct) => MergeAsync(
             result.GetValue(inputs)!, result.GetValue(output)!,
@@ -238,16 +253,16 @@ internal static class Program
                 OutlineDepth = result.GetValue(BookmarkDepth),
                 Dividers = result.GetValue(dividers),
             },
-            !result.GetValue(flat), result.GetValue(open), result.GetValue(Force), result.GetValue(allowNetwork), result.GetValue(Small),
+            !result.GetValue(flat), result.GetValue(open), result.GetValue(Force), result.GetValue(allowNetwork), DefaultsOf(result),
             result.GetValue(Timeout), new Log(result.GetValue(Quiet)), ct));
         return command;
     }
 
     private static async Task<int> MergeAsync(string[] inputs, string output, MergeOptions options, bool folderBookmarks, bool open, bool force,
-        bool allowNetwork, bool small, int timeoutMinutes, Log log, CancellationToken ct)
+        bool allowNetwork, ConvertDefaults defaults, int timeoutMinutes, Log log, CancellationToken ct)
     {
         if (inputs is [var single] && Composition.IsCompositionFile(single))
-            return await MergeCompositionAsync(single, output, options, open, force, allowNetwork, small, timeoutMinutes, log, ct);
+            return await MergeCompositionAsync(single, output, options, open, force, allowNetwork, defaults, timeoutMinutes, log, ct);
 
         var expanded = InputFiles.Expand(inputs, sortAll: false); // 書いた順に結合する
         var (files, rejected) = expanded;
@@ -267,7 +282,7 @@ internal static class Program
         }
         if (!CanWrite([target], force, log)) return ExitCodes.Failure;
 
-        return await RunAsync(log, timeoutMinutes, small, async session =>
+        return await RunAsync(log, timeoutMinutes, defaults, async session =>
         {
             var converted = await session.ConvertAllAsync(files, ct);
             if (converted is null)
@@ -303,7 +318,7 @@ internal static class Program
     /// コマンドラインで付けたオプション（--toc など）は、一覧のオプションに足す。
     /// </summary>
     private static async Task<int> MergeCompositionAsync(string listPath, string output, MergeOptions options, bool open, bool force,
-        bool allowNetwork, bool small, int timeoutMinutes, Log log, CancellationToken ct)
+        bool allowNetwork, ConvertDefaults defaults, int timeoutMinutes, Log log, CancellationToken ct)
     {
         Composition composition;
         try
@@ -348,9 +363,9 @@ internal static class Program
             OutlineDepth = options.OutlineDepth ?? composition.OutlineDepth,
         };
 
-        return await RunAsync(log, timeoutMinutes, small || composition.Small, async session =>
+        return await RunAsync(log, timeoutMinutes, defaults with { Small = defaults.Small || composition.Small }, async session =>
         {
-            var requests = items.Select(i => session.RequestOf(i.Path, i.Sheets, i.FitWidth)).ToList();
+            var requests = items.Select(i => session.RequestOf(i.Path, i.Sheets, i.FitWidth, i.MarkdownStyle)).ToList();
             var converted = await session.ConvertAllAsync(requests, ct);
             if (converted is null)
             {
@@ -385,7 +400,7 @@ internal static class Program
 
     private static Command BuildSplit()
     {
-        var input = new Argument<string>("入力") { Description = "分割するファイル（PDF のほか、Word・Excel・PowerPoint・画像も PDF にしてから分ける）" };
+        var input = new Argument<string>("入力") { Description = "分割するファイル（PDF のほか、Word・Excel・PowerPoint・画像・Markdown も PDF にしてから分ける）" };
         var output = new Option<string?>("--out", "-o") { Description = "書き出すフォルダ（既定は入力と同じフォルダ）", HelpName = "フォルダ" };
         var every = new Option<int?>("--every") { Description = "N ページごとに分ける", HelpName = "N" };
         var pages = new Option<string[]>("--pages")
@@ -473,7 +488,7 @@ internal static class Program
 
     private static Command BuildExtract()
     {
-        var input = new Argument<string>("入力") { Description = "ページを抜き出すファイル（PDF のほか、Word・Excel・PowerPoint・画像も PDF にしてから抜き出す）" };
+        var input = new Argument<string>("入力") { Description = "ページを抜き出すファイル（PDF のほか、Word・Excel・PowerPoint・画像・Markdown も PDF にしてから抜き出す）" };
         var pages = new Option<string[]>("--pages")
         {
             Description = "抜き出すページ。空白かカンマで区切って並べる（例: --pages 1-3 10-12）。書いた順ではなく、元のページの順に並べる",
@@ -555,14 +570,14 @@ internal static class Program
 
     /// <summary>変換の仕組みを用意して処理を行い、中止と予期しない失敗を終了コードに直す。</summary>
     private static Task<int> RunAsync(Log log, int timeoutMinutes, Func<Session, Task<int>> work) =>
-        RunAsync(log, timeoutMinutes, small: false, work);
+        RunAsync(log, timeoutMinutes, ConvertDefaults.None, work);
 
-    /// <param name="small">Word・Excel・PowerPoint・画像を小さく作る（--small）。</param>
-    private static async Task<int> RunAsync(Log log, int timeoutMinutes, bool small, Func<Session, Task<int>> work)
+    /// <param name="defaults">小さく作るか（--small）と、Markdown の書き方（--markdown）。</param>
+    private static async Task<int> RunAsync(Log log, int timeoutMinutes, ConvertDefaults defaults, Func<Session, Task<int>> work)
     {
         try
         {
-            using var session = new Session(TimeSpan.FromMinutes(timeoutMinutes), log, small);
+            using var session = new Session(TimeSpan.FromMinutes(timeoutMinutes), log, defaults);
             return await work(session);
         }
         catch (OperationCanceledException)

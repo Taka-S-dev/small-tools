@@ -1,6 +1,8 @@
+using DocsToPdf.Core.Markdown;
+
 namespace DocsToPdf.Core;
 
-internal enum FileKind { Word, Excel, PowerPoint, Pdf, Image }
+internal enum FileKind { Word, Excel, PowerPoint, Pdf, Image, Markdown }
 
 internal enum EntryState { Queued, Converting, Ready, Failed, NeedsPassword }
 
@@ -84,7 +86,8 @@ internal sealed record ConvertRequest(
     IReadOnlyList<string>? Sheets,
     bool FitWidth,
     string? Password,
-    bool Small = false);
+    bool Small = false,
+    MarkdownStyle MarkdownStyle = MarkdownStyle.Auto);
 
 /// <summary>変換の結果。成功なら Pdf、失敗なら Error が入る。</summary>
 internal sealed record ConvertOutcome(ConvertedPdf? Pdf, SourceStamp? Stamp, string? Error, bool NeedsPassword)
@@ -112,6 +115,8 @@ internal sealed class FileEntry
         [".pps"] = FileKind.PowerPoint,
         [".ppsx"] = FileKind.PowerPoint,
         [".pdf"] = FileKind.Pdf,
+        [".md"] = FileKind.Markdown,
+        [".markdown"] = FileKind.Markdown,
         [".jpg"] = FileKind.Image,
         [".jpeg"] = FileKind.Image,
         [".png"] = FileKind.Image,
@@ -166,6 +171,8 @@ internal sealed class FileEntry
     public IReadOnlyList<string>? Sheets { get; set; }
     /// <summary>Excel のすべての列を 1 ページの幅に収める。</summary>
     public bool FitWidth { get; set; }
+    /// <summary>Markdown をどの書き方として読むか。</summary>
+    public MarkdownStyle MarkdownStyle { get; set; }
     public string? Password { get; set; }
     /// <summary>利用者が回したページ。0 始まりのページ番号 → 右回りの角度（90 / 180 / 270）。</summary>
     public IReadOnlyDictionary<int, int> Rotations { get; set; } = NoRotations;
@@ -208,6 +215,8 @@ internal sealed class FileEntry
         FileKind.Excel => "Excel",
         FileKind.PowerPoint => "PowerPoint",
         FileKind.Image => "画像",
+        // どちらの書き方で読んでいるかも出す（自動で決めたときに、何になったか分かるように）
+        FileKind.Markdown => $"Markdown（{MarkdownDialects.Label(MarkdownDialects.Resolve(Path, MarkdownStyle))}）",
         _ => "PDF",
     };
 

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using DocsToPdf.Core.Markdown;
 
 namespace DocsToPdf.Core;
 
@@ -16,6 +17,7 @@ internal sealed record CompositionItem(string Path, string? Root, string Title)
     public int? OutlineDepth { get; init; }
     public OutlineChanges? OutlineChanges { get; init; }
     public PageBookmarks? PageBookmarks { get; init; }
+    public MarkdownStyle MarkdownStyle { get; init; }
 
     public static CompositionItem Of(FileEntry e) => new(e.Path, e.Root, e.Title)
     {
@@ -26,6 +28,7 @@ internal sealed record CompositionItem(string Path, string? Root, string Title)
         OutlineDepth = e.OutlineDepth,
         OutlineChanges = e.OutlineChanges,
         PageBookmarks = e.PageBookmarks,
+        MarkdownStyle = e.MarkdownStyle,
     };
 
     /// <summary>この行を、変換した結果に当てて結合する 1 ファイル分にする（フォルダの段は Composition.FoldersOf で付ける）。</summary>
@@ -129,6 +132,7 @@ internal static class CompositionFile
                 Pages = i.PageRange.Length == 0 ? null : i.PageRange,
                 Sheets = i.Sheets?.ToList(),
                 FitWidth = i.FitWidth ? true : null,
+                Markdown = i.MarkdownStyle switch { MarkdownStyle.GitHub => "github", MarkdownStyle.Obsidian => "obsidian", _ => null },
                 Rotations = i.Rotations.Count == 0 ? null : i.Rotations.ToDictionary(r => r.Key, r => r.Value),
                 BookmarkDepth = i.OutlineDepth,
                 OutlineChanges = i.OutlineChanges is { } c
@@ -198,6 +202,12 @@ internal static class CompositionFile
                     PageRange = f.Pages is { } pages ? PageRange.Normalize(pages) : "",
                     Sheets = f.Sheets,
                     FitWidth = f.FitWidth == true,
+                    MarkdownStyle = f.Markdown?.ToLowerInvariant() switch
+                    {
+                        "github" => MarkdownStyle.GitHub,
+                        "obsidian" => MarkdownStyle.Obsidian,
+                        _ => MarkdownStyle.Auto,
+                    },
                     Rotations = f.Rotations is { Count: > 0 } r
                         ? r.Where(x => x.Key >= 0 && x.Value is 90 or 180 or 270).ToDictionary(x => x.Key, x => x.Value)
                         : FileEntry.NoRotations,
@@ -259,6 +269,8 @@ internal static class CompositionFile
         public string? Pages { get; set; }
         public List<string>? Sheets { get; set; }
         public bool? FitWidth { get; set; }
+        /// <summary>Markdown の書き方（"github" / "obsidian"）。なければ自動。</summary>
+        public string? Markdown { get; set; }
         public Dictionary<int, int>? Rotations { get; set; }
         public int? BookmarkDepth { get; set; }
         public OutlineChangesDto? OutlineChanges { get; set; }

@@ -137,6 +137,24 @@ public sealed class MarkdownTests : IDisposable
     }
 
     [Fact]
+    public void Obsidian_plugin_lists_become_a_note_instead_of_their_query()
+    {
+        string markdown = "```dataview\nTASK FROM \"日記\"\n```\n\n```tasks\nnot done\n```\n\n![[料理.base#献立]]\n\n```python\nx = 1\n```";
+        string body = Body(markdown, MarkdownDialect.Obsidian);
+        Assert.Contains("<div class=\"plugin-placeholder\">Dataview の一覧（Obsidian の中でしか作れないため、ここには出していません）</div>", body);
+        Assert.Contains("<div class=\"plugin-placeholder\">Tasks の一覧", body);
+        Assert.Contains("<span class=\"plugin-placeholder\">Bases の一覧", body);
+        Assert.DoesNotContain("TASK FROM", body);
+        Assert.DoesNotContain("not done", body);
+        Assert.Contains("language-python", body); // ふつうのコードはそのまま
+
+        // GitHub の書き方では、ただのコード
+        string github = Body(markdown, MarkdownDialect.GitHub);
+        Assert.Contains("TASK FROM", github);
+        Assert.DoesNotContain("plugin-placeholder", github);
+    }
+
+    [Fact]
     public void Wiki_links_are_plain_text_on_GitHub()
     {
         string body = Body("[[ノート]]", MarkdownDialect.GitHub);

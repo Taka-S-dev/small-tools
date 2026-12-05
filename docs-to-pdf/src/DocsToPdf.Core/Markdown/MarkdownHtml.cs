@@ -35,6 +35,7 @@ internal static partial class MarkdownHtml
         var pipeline = Pipeline(dialect);
         var document = Markdig.Markdown.Parse(markdown, pipeline);
         Callouts.Apply(document, dialect, name => assets.Icon(dialect, name));
+        if (dialect == MarkdownDialect.Obsidian) PluginBlocks.Apply(document);
         if (dialect == MarkdownDialect.Obsidian)
             new VaultFiles(Path.GetFullPath(sourcePath), MarkdownDialects.VaultRootOf(sourcePath)).Resolve(document, urls);
 

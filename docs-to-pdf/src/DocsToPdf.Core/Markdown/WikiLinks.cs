@@ -69,6 +69,11 @@ internal sealed class WikiLinkRenderer : HtmlObjectRenderer<WikiLinkInline>
             renderer.Write(" />");
             return;
         }
+        if (PluginBlocks.IsBaseEmbed(link))
+        {
+            renderer.Write(PluginBlocks.Note("Bases", block: false));
+            return;
+        }
         renderer.Write(link.Embed ? "<span class=\"internal-embed\">" : "<span class=\"internal-link\">")
             .WriteEscape(link.Embed && link.Alias is not { Length: > 0 } ? link.Target : link.Text)
             .Write("</span>");

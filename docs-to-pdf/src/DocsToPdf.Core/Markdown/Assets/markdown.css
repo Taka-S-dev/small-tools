@@ -99,3 +99,14 @@ pre.mermaid { padding: 0; background: none; text-align: center; white-space: nor
 pre.mermaid svg { height: auto; }
 
 details > summary { font-weight: 600; }
+
+/* Obsidian のプラグインが作る一覧の代わりの注記（PluginBlocks） */
+.plugin-placeholder {
+  display: block;
+  margin: 0 0 1em;
+  padding: .45em .9em;
+  font-size: 9pt;
+  color: #59636e;
+  border: 1px dashed #d1d9e0;
+  border-radius: 4px;
+}

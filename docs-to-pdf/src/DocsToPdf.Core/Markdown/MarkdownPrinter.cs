@@ -156,7 +156,7 @@ internal sealed class MarkdownPrinter : IDisposable
         };
         view.NewWindowRequested += (_, e) => e.Handled = true;
         // インターネット上の画像や file: の URL は読まない（ページ側の Content-Security-Policy でも止めている）。
-        // ページと部品（page.example）は作業フォルダの割り当てから読ませ、画像（files.example）はここで 1 件ずつ確かめて渡す
+        // ページと部品（page.example）は、それだけを置いたフォルダの割り当てから読ませ、画像（files.example）はここで 1 件ずつ確かめて渡す
         view.AddWebResourceRequestedFilter("http*", CoreWebView2WebResourceContext.All);
         view.AddWebResourceRequestedFilter("ws*", CoreWebView2WebResourceContext.All);
         view.AddWebResourceRequestedFilter("file*", CoreWebView2WebResourceContext.All);
@@ -181,7 +181,7 @@ internal sealed class MarkdownPrinter : IDisposable
     private async Task<byte[]> PrintOnWindowThreadAsync(string htmlPath, LocalUrls urls, double scale)
     {
         var view = _controller!.CoreWebView2;
-        // ページと部品は作業フォルダの割り当てから読む。画像は WebResourceRequested で確かめてから渡す（LocalUrls.ResolveImage）
+        // ページと部品は、それだけを置いたフォルダ（LocalUrls.PageFolder）の割り当てから読む。画像は WebResourceRequested で確かめてから渡す（LocalUrls.ResolveImage）
         _urls = urls;
         view.ClearVirtualHostNameToFolderMapping(LocalUrls.PageHost);
         view.SetVirtualHostNameToFolderMapping(LocalUrls.PageHost, urls.PageFolder, CoreWebView2HostResourceAccessKind.Deny);

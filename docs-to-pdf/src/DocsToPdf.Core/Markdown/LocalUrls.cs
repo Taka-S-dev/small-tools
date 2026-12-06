@@ -1,7 +1,7 @@
 namespace DocsToPdf.Core.Markdown;
 
 /// <summary>
-/// 描くページから見える場所。ページと部品（作業フォルダ）と、Markdown のファイルがあるドライブ（画像など）を、
+/// 描くページから見える場所。ページと部品（それだけを置いたフォルダ）と、Markdown のファイルがあるドライブ（画像など）を、
 /// WebView2 の中だけで通じる https のアドレスに割り当てて見せる（SetVirtualHostNameToFolderMapping）。
 ///
 /// file: の URL は使わない。ページの Content-Security-Policy でこの 2 つのアドレスだけを許すので、
@@ -12,7 +12,7 @@ namespace DocsToPdf.Core.Markdown;
 /// Obsidian の保管庫の中なら保管庫全体、Git のリポジトリの中ならリポジトリ全体（README の ../images/ のような参照のため）、
 /// どちらでもなければ Markdown のフォルダとその下。
 /// </summary>
-/// <param name="PageFolder">描く HTML と部品を置く作業フォルダ。</param>
+/// <param name="PageFolder">描く HTML と部品だけを置くフォルダ（ページからはこの中が見える）。</param>
 /// <param name="FilesRoot">画像を読める範囲の一番上のフォルダ。</param>
 internal sealed record LocalUrls(string PageFolder, string FilesRoot)
 {
@@ -84,7 +84,7 @@ internal sealed record LocalUrls(string PageFolder, string FilesRoot)
     public string PageOrigin => $"https://{PageHost}";
     public string FilesOrigin => $"https://{FilesHost}";
 
-    /// <summary>作業フォルダの中のファイルのアドレス（作業フォルダからの相対パスで指す）。</summary>
+    /// <summary>ページのフォルダの中のファイルのアドレス（そのフォルダからの相対パスで指す）。</summary>
     public string Page(string relative) => $"{PageOrigin}/{Escape(relative.Replace('\\', '/'))}";
 
     /// <summary>Markdown と同じドライブの中のファイル・フォルダのアドレス。外なら null（読ませない）。</summary>

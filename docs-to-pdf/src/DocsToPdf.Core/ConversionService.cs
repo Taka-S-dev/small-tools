@@ -270,10 +270,13 @@ internal sealed class ConversionService : IDisposable
     private ConvertOutcome PrepareMarkdown(ConvertRequest request, int id, SourceStamp stamp, CancellationToken ct)
     {
         var dialect = MarkdownDialects.Resolve(request.Path, request.MarkdownStyle);
-        var urls = LocalUrls.For(_workDir, request.Path);
+        // ページから見えるのは、描く HTML と部品だけを置くフォルダ。作業フォルダには、ほかのファイルを
+        // 変換した写しや PDF が連番の名前で並ぶので、そこを見せると Markdown が別の文書の画像を取り込める
+        string pageDir = Directory.CreateDirectory(Path.Combine(_workDir, "md-page")).FullName;
+        var urls = LocalUrls.For(pageDir, request.Path);
         var setup = request.MarkdownPage ?? MarkdownPage.Default;
-        var page = MarkdownHtml.Build(ReadText(request.Path), request.Path, dialect, MarkdownAssets.ExtractTo(_workDir), urls, setup);
-        string html = Path.Combine(_workDir, $"{id:D5}.html");
+        var page = MarkdownHtml.Build(ReadText(request.Path), request.Path, dialect, MarkdownAssets.ExtractTo(pageDir), urls, setup);
+        string html = Path.Combine(pageDir, $"{id:D5}.html");
         string pdf = PdfPathFor(id);
         File.WriteAllText(html, page.Html);
         try

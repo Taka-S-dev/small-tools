@@ -405,4 +405,59 @@ public sealed class MarkdownTests : IDisposable
             }
         }
     }
+
+    [Fact]
+    public async Task Markdown_cannot_read_other_files_in_the_work_folder()
+    {
+        try { CoreWebView2Environment.GetAvailableBrowserVersionString(); }
+        catch (WebView2RuntimeNotFoundException) { Assert.Skip("WebView2 ランタイムがない環境"); }
+
+        // 作業フォルダには、同じ回に変換したほかのファイルの写しが連番の名前で置かれる
+        string work = Directory.CreateDirectory(_folder.File("work")).FullName;
+        Png(Path.Combine(work, "00001.png"), 70, 10);
+        Png(Path.Combine(work, "00002.png"), 71, 10);
+        string md = _folder.File("doc.md");
+        File.WriteAllText(md, "# 題\n\n![](https://page.example/00001.png)\n\n<img src=\"https://page.example/00002.png\">\n\n<img src=\"https://page.example/../00001.png\">");
+        using var service = new ConversionService(work);
+        var outcome = await service.ConvertAsync(new ConvertRequest(md, FileKind.Markdown, null, false, null), null, TestContext.Current.CancellationToken);
+
+        Assert.Null(outcome.Error);
+        var sizes = ImageSizes(outcome.Pdf!.PdfPath);
+        Assert.DoesNotContain((70, 10), sizes);
+        Assert.DoesNotContain((71, 10), sizes);
+    }
+
+    [Fact]
+    public async Task Markdown_cannot_reach_the_network_even_by_address()
+    {
+        try { CoreWebView2Environment.GetAvailableBrowserVersionString(); }
+        catch (WebView2RuntimeNotFoundException) { Assert.Skip("WebView2 ランタイムがない環境"); }
+
+        // 名前を引かずに番地で書いた先へも、つなぎに行かない（つなぎに行くだけで、開いたことが相手に伝わる）
+        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.IPv6Any, 0);
+        listener.Server.DualMode = true; // 127.0.0.1 と [::1] の両方で待つ
+        listener.Start();
+        try
+        {
+            int port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+            string target = $"http://127.0.0.1:{port}";
+            string md = _folder.File("doc.md");
+            File.WriteAllText(md, $"# 題\n\n<link rel=\"preconnect\" href=\"{target}\">\n<link rel=\"prefetch\" href=\"{target}/a\">\n"
+                + $"<link rel=\"preload\" as=\"image\" href=\"{target}/b.png\">\n<link rel=\"stylesheet\" href=\"{target}/c.css\">\n\n"
+                + $"<link rel=\"preconnect\" href=\"http://[::1]:{port}\">\n\n"
+                + $"![]({target}/d.png)\n\n<img src=\"http://localhost:{port}/e.png\">\n\n本文");
+            string work = Directory.CreateDirectory(_folder.File("work")).FullName;
+            using (var service = new ConversionService(work))
+            {
+                var outcome = await service.ConvertAsync(new ConvertRequest(md, FileKind.Markdown, null, false, null), null, TestContext.Current.CancellationToken);
+                Assert.Null(outcome.Error);
+                await Task.Delay(1000, TestContext.Current.CancellationToken);
+            }
+            Assert.False(listener.Pending(), "Markdown の中の番地へつなぎに行った");
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
 }

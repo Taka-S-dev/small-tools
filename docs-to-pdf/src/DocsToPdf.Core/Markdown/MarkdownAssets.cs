@@ -6,12 +6,12 @@ namespace DocsToPdf.Core.Markdown;
 
 /// <summary>
 /// Markdown を描くための見た目と部品（CSS、コードの色分け・数式・図の script、アイコン）。
-/// exe に埋め込んであり、作業フォルダへ書き出して使う（描く部品は、作業フォルダに割り当てたアドレスから読む。LocalUrls）。
+/// exe に埋め込んであり、ページのフォルダへ書き出して使う（描く部品は、そのフォルダに割り当てたアドレスから読む。LocalUrls）。
 /// </summary>
 internal sealed partial class MarkdownAssets
 {
     private const string Prefix = "md-assets/";
-    /// <summary>作業フォルダの中の、書き出す先のフォルダの名前。</summary>
+    /// <summary>ページのフォルダの中の、書き出す先のフォルダの名前。</summary>
     public const string FolderName = "md-assets";
     private static readonly ConcurrentDictionary<string, MarkdownAssets> Extracted = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string?> _icons = new();
@@ -20,7 +20,7 @@ internal sealed partial class MarkdownAssets
 
     public string Folder { get; }
 
-    /// <summary>作業フォルダの下の md-assets に書き出す（同じフォルダには 1 回だけ）。</summary>
+    /// <summary>ページのフォルダの下の md-assets に書き出す（同じフォルダには 1 回だけ）。</summary>
     public static MarkdownAssets ExtractTo(string workDir) => Extracted.GetOrAdd(Path.GetFullPath(workDir), dir =>
     {
         string folder = Path.Combine(dir, FolderName);

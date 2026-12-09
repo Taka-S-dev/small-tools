@@ -1,0 +1,30 @@
+# outlook-kit を変えたら、テストを流す。
+# GitHub のマシンには Outlook がないので、テストは Outlook と同じ形の偽物で流す。本物での確認は README の手順で手元で行う。
+name: outlook-kit CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "outlook-kit/**"
+      - ".github/workflows/outlook-kit-*.yml"
+  pull_request:
+    paths:
+      - "outlook-kit/**"
+      - ".github/workflows/outlook-kit-*.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: テスト
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File outlook-kit/tests/run.ps1

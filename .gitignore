@@ -6,6 +6,7 @@
 !/.github/
 !/README.md
 !/docs-to-pdf/
+!/outlook-kit/
 
 # 許可の後ろで、どのフォルダの中でもビルドの成果物と機密を拒否し直す
 bin/

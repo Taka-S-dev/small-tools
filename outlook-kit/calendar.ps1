@@ -8,6 +8,27 @@ function ConvertTo-OlkitJetDate([datetime]$value) {
     return $value.ToString('g', [Globalization.CultureInfo]::CurrentCulture)
 }
 
+function Get-OlkitResponse($item) {
+    # 予定表の持ち主の会議での立場。MeetingStatus は 1 が主催、3 が受け取った会議。会議でない予定は空
+    switch ([int]$item.MeetingStatus) {
+        1 { return '主催' }
+        3 {
+            switch ([int]$item.ResponseStatus) {
+                2 { return '仮承諾' }
+                3 { return '承諾' }
+                4 { return '辞退' }
+                default { return '未返信' }
+            }
+        }
+    }
+    return ''
+}
+
+function Test-OlkitCanceled($item) {
+    # MeetingStatus の 5 は主催者として中止した会議、7 は中止の知らせを受け取った会議
+    return [int]$item.MeetingStatus -in 5, 7
+}
+
 function ConvertFrom-OlkitEvent($item) {
     $private = [int]$item.Sensitivity -eq 2
     $busy = $script:OlkitBusyText[[int]$item.BusyStatus]
@@ -22,7 +43,26 @@ function ConvertFrom-OlkitEvent($item) {
         busy      = $busy
         recurring = [bool]$item.IsRecurring
         private   = $private
+        response  = Get-OlkitResponse $item
+        canceled  = Test-OlkitCanceled $item
+        overlaps  = $false
     }
+}
+
+function Get-OlkitOverlap($events) {
+    # ほかの予定と時間が重なる予定を返す。終日・空き・辞退・中止の予定は、出る予定とぶつからないので数えない
+    $timed = @($events | Where-Object { -not $_.allDay -and $_.busy -ne '空き' -and $_.response -ne '辞退' -and -not $_.canceled })
+    $hit = New-Object 'bool[]' $timed.Count
+    for ($i = 0; $i -lt $timed.Count; $i++) {
+        $end = [datetime]$timed[$i].end
+        for ($j = $i + 1; $j -lt $timed.Count; $j++) {
+            # 開始で並んでいるので、この予定の終わり以降に始まるものから先は重ならない
+            if ([datetime]$timed[$j].start -ge $end) { break }
+            $hit[$i] = $true
+            $hit[$j] = $true
+        }
+    }
+    return , @(for ($i = 0; $i -lt $timed.Count; $i++) { if ($hit[$i]) { $timed[$i] } })
 }
 
 function Find-OlkitEvent {
@@ -34,7 +74,11 @@ function Find-OlkitEvent {
         [string]$Who,
         # 件名か場所に含む語（空ならすべて）。空白で区切ると AND、頭に - で除外
         [string]$Query,
-        [ValidateRange(1, 1000)][int]$Limit = 200
+        [ValidateRange(1, 1000)][int]$Limit = 200,
+        # 中止された会議も出す（既定では除く）
+        [switch]$IncludeCanceled,
+        # これから始まる予定だけ: Since より前に始まったもの・終日・辞退したものを除く
+        [switch]$Upcoming
     )
     if ($Until -le $Since) { throw [OlkitError]::new('期間の終わりが始まりより前です。') }
     $owner = '自分'
@@ -63,18 +107,68 @@ function Find-OlkitEvent {
         if ([datetime]$item.Start -ge $Until) { break }
         # 繰り返しを含めた Restrict には語の条件を足せないので、ここで絞る
         $hit = Test-OlkitMatch $matcher (ConvertTo-OlkitSearchKey "$([string]$item.Subject)`t$([string]$item.Location)")
+        if ($hit -and -not $IncludeCanceled) { $hit = -not (Test-OlkitCanceled $item) }
+        if ($hit -and $Upcoming) {
+            $hit = [datetime]$item.Start -ge $Since -and -not [bool]$item.AllDayEvent -and (Get-OlkitResponse $item) -ne '辞退'
+        }
         if ($hit) {
             if ($events.Count -ge $Limit) { $more = $true; break }
             $events.Add((ConvertFrom-OlkitEvent $item))
         }
         $item = $found.GetNext()
     }
+    foreach ($e in (Get-OlkitOverlap $events)) { $e.overlaps = $true }
     return [pscustomobject]@{
         owner = $owner
         since = $Since.ToString('yyyy-MM-dd HH:mm')
         until = $Until.ToString('yyyy-MM-dd HH:mm')
         items = $events.ToArray()
         more  = $more
+    }
+}
+
+function Test-OlkitOwnCalendarItem($Namespace, $item) {
+    # 自分のメールボックスの予定か。共有されている他人の予定表のものは別の置き場所にある
+    try {
+        return [string]$item.Parent.StoreID -eq [string]$Namespace.GetDefaultFolder($script:OlkitCalendarFolderId).StoreID
+    } catch {
+        return $false
+    }
+}
+
+function ConvertTo-OlkitEventDetail($Namespace, $item, [string]$Id, [int]$MaxChars) {
+    # show で予定を 1 件読む。他人の非公開の予定は、時間のほかは出さない
+    $summary = ConvertFrom-OlkitEvent $item
+    $hidden = $summary.private -and -not (Test-OlkitOwnCalendarItem $Namespace $item)
+    $text = ''; $organizer = ''; $required = ''; $optional = ''; $attachments = @()
+    if (-not $hidden) {
+        # 本文と出席者は、環境によって Outlook が許可を求める項目。show で 1 件ずつだけ読む
+        $text = [string]$item.Body
+        $organizer = [string]$item.Organizer
+        $required = [string]$item.RequiredAttendees
+        $optional = [string]$item.OptionalAttendees
+        $attachments = @(foreach ($a in $item.Attachments) { [string]$a.FileName })
+    }
+    $truncated = $text.Length -gt $MaxChars
+    if ($truncated) { $text = $text.Substring(0, $MaxChars) }
+    return [pscustomobject]@{
+        kind        = 'event'
+        id          = $Id
+        subject     = $(if ($hidden) { '（非公開）' } else { $summary.subject })
+        start       = $summary.start
+        end         = $summary.end
+        allDay      = $summary.allDay
+        location    = $(if ($hidden) { '' } else { $summary.location })
+        busy        = $summary.busy
+        recurring   = $summary.recurring
+        response    = $summary.response
+        canceled    = $summary.canceled
+        organizer   = $organizer
+        required    = $required
+        optional    = $optional
+        attachments = $attachments
+        body        = $text
+        truncated   = $truncated
     }
 }
 

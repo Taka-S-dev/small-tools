@@ -83,7 +83,7 @@ function New-FakeFolder([string]$name, [object[]]$mails, [hashtable]$log, [objec
     return $folder
 }
 
-function New-FakeCalendar([object[]]$events, [hashtable]$log) {
+function New-FakeCalendar([object[]]$events, [hashtable]$log, [string]$store = 'me') {
     $items = [pscustomobject]@{ Events = @($events); Log = $log; IncludeRecurrences = $false }
     $items | Add-Member ScriptMethod Sort { param($by) $this.Log.steps.Add("sort $by") }
     $items | Add-Member ScriptMethod Restrict {
@@ -103,13 +103,17 @@ function New-FakeCalendar([object[]]$events, [hashtable]$log) {
         $found
     }
     # 予定表のフォルダ（1）。メールのフォルダを回るときに除かれることを確かめる。GetTable は持たない
-    return [pscustomobject]@{ Name = '予定表'; Items = $items; DefaultItemType = 1; Folders = @() }
+    $calendar = [pscustomobject]@{ Name = '予定表'; Items = $items; DefaultItemType = 1; Folders = @(); StoreID = $store }
+    foreach ($e in $events) { $e | Add-Member -Force NoteProperty Parent $calendar }
+    return $calendar
 }
 
-function New-FakeEvent([string]$id, [string]$subject, [datetime]$start, [datetime]$end, [int]$busy = 2, [bool]$allDay = $false, [string]$location = '', [bool]$recurring = $false, [int]$sensitivity = 0) {
+function New-FakeEvent([string]$id, [string]$subject, [datetime]$start, [datetime]$end, [int]$busy = 2, [bool]$allDay = $false, [string]$location = '', [bool]$recurring = $false, [int]$sensitivity = 0, [int]$meeting = 0, [int]$response = 0) {
     [pscustomobject]@{
         EntryID = $id; Subject = $subject; Start = $start; End = $end; BusyStatus = $busy; AllDayEvent = $allDay
         Location = $location; IsRecurring = $recurring; Sensitivity = $sensitivity
+        MeetingStatus = $meeting; ResponseStatus = $response; MessageClass = 'IPM.Appointment'
+        Organizer = '佐藤 太郎'; RequiredAttendees = '自分; 鈴木 花子'; OptionalAttendees = ''; Body = "議題: $subject"; Attachments = @()
     }
 }
 
@@ -142,7 +146,9 @@ function New-FakeNamespace([object[]]$mails, [hashtable]$log, [object[]]$events 
     $ns | Add-Member ScriptMethod GetDefaultFolder { param($id) $this.Folders[[int]$id] }
     $ns | Add-Member ScriptMethod GetItemFromID {
         param($id)
-        $m = $this.Mails | Where-Object { $_.EntryID -eq $id } | Select-Object -First 1
+        $shared = @($this.People.Values | ForEach-Object { $_.events } | Where-Object { $_ })
+        $all = @($this.Mails) + @($this.Folders[9].Items.Events) + $shared
+        $m = $all | Where-Object { $_.EntryID -eq $id } | Select-Object -First 1
         if (-not $m) { throw 'not found' }
         $m
     }
@@ -159,7 +165,7 @@ function New-FakeNamespace([object[]]$mails, [hashtable]$log, [object[]]$events 
     $ns | Add-Member ScriptMethod GetSharedDefaultFolder {
         param($recipient, $id)
         if ($null -eq $recipient.Person.events) { throw 'not shared' }
-        New-FakeCalendar $recipient.Person.events $this.Log
+        New-FakeCalendar $recipient.Person.events $this.Log 'other'
     }
     return $ns
 }
@@ -622,6 +628,60 @@ Start-Sleep -Milliseconds 300
 Stop-OlkitIsolated $job
 # 止まるのを待たずに戻ることだけを見る（Start-Sleep はすぐ止まるので、終わったかどうかは見ない）
 Assert ($clock.Elapsed.TotalSeconds -lt 5) 'stopping returns without waiting for the run to end'
+
+# ---- 会議の返事・中止・重なり・次の予定・予定の中身 ----
+$meetings = @(
+    (New-FakeEvent 'M1' '設計レビュー' ([datetime]'2026-12-10 10:00') ([datetime]'2026-12-10 11:00') 2 $false '会議室B' $false 0 3 3),
+    (New-FakeEvent 'M2' '週次の共有' ([datetime]'2026-12-10 10:30') ([datetime]'2026-12-10 11:30') 2 $false '' $false 0 3 0),
+    (New-FakeEvent 'M3' '中止になった会' ([datetime]'2026-12-10 10:00') ([datetime]'2026-12-10 11:00') 2 $false '' $false 0 7 3),
+    (New-FakeEvent 'M4' '自分の会議' ([datetime]'2026-12-10 13:00') ([datetime]'2026-12-10 14:00') 2 $false '' $false 2 1 1),
+    (New-FakeEvent 'M5' '断った会' ([datetime]'2026-12-10 13:30') ([datetime]'2026-12-10 14:30') 2 $false '' $false 0 3 4),
+    (New-FakeEvent 'M6' '休み' ([datetime]'2026-12-11 00:00') ([datetime]'2026-12-12 00:00') 3 $true),
+    (New-FakeEvent 'M7' '翌日の定例' ([datetime]'2026-12-11 09:00') ([datetime]'2026-12-11 10:00') 2 $false '' $true 0 3 2)
+)
+$people = @{ '佐藤 太郎' = @{ slots = ''; events = @((New-FakeEvent 'S1' '来客' ([datetime]'2026-12-10 11:00') ([datetime]'2026-12-10 12:00') 2 $false '応接室' $false 2)); user = $null } }
+$ns = New-FakeNamespace $mails @{} $meetings $people
+$found = Find-OlkitEvent -Namespace $ns -Since ([datetime]'2026-12-10') -Until ([datetime]'2026-12-11')
+$byId = @{}; foreach ($e in $found.items) { $byId[$e.id] = $e }
+Assert ((($found.items | ForEach-Object { $_.id }) -join ',') -eq 'M1,M2,M4,M5') 'canceled meetings are left out by default'
+Assert ($byId.M1.response -eq '承諾' -and $byId.M2.response -eq '未返信' -and $byId.M4.response -eq '主催' -and $byId.M5.response -eq '辞退') 'the reply to each meeting is read'
+Assert ($byId.M1.overlaps -and $byId.M2.overlaps -and -not $byId.M4.overlaps -and -not $byId.M5.overlaps) 'overlapping events are marked, but a declined one does not count'
+$found = Find-OlkitEvent -Namespace $ns -Since ([datetime]'2026-12-10') -Until ([datetime]'2026-12-11') -IncludeCanceled
+$canceled = $found.items | Where-Object { $_.id -eq 'M3' }
+Assert ($found.items.Count -eq 5 -and $canceled.canceled -and -not $canceled.overlaps) 'canceled meetings come back on request and do not count as overlaps'
+$today = Get-OlkitToday -Namespace $ns -Date ([datetime]'2026-12-10')
+Assert ($today.events.Count -eq 4) 'today leaves out canceled meetings'
+
+$out = (& $cli cal -Since 2026-12-10 -Namespace $ns) -join "`n"
+Assert ($out -match '- 10:00-11:00 設計レビュー（会議室B） \[承諾・重なり\]' -and $out -match '- 10:30-11:30 週次の共有 \[未返信・重なり\]' -and
+    $out -match '- 13:00-14:00 自分の会議 \[主催\]' -and $out -notmatch '中止になった会') 'cal marks replies and overlaps and hides canceled meetings'
+$out = (& $cli cal -Since 2026-12-10 -Canceled -Namespace $ns) -join "`n"
+Assert ($out -match '中止になった会 \[中止\]') 'cal -Canceled shows canceled meetings marked as such'
+
+$out = (& $cli next -Now '2026-12-10 10:15' -Namespace $ns) -join "`n"
+Assert ($LASTEXITCODE -eq 0 -and $out -match '^# 自分の次の予定' -and $out -match '- 12/10（木） 10:30-11:30 週次の共有' -and $out -match 'id: M2' -and $out -notmatch '設計レビュー') 'next shows the first event that starts after now'
+$out = (& $cli next -Now '2026-12-10 13:10' -Json -Namespace $ns) -join "`n" | ConvertFrom-Json
+Assert ($out.items.Count -eq 1 -and $out.items[0].id -eq 'M7') 'next skips declined and all-day events'
+$out = (& $cli next 自分 -Now '2026-12-10 08:00' -Limit 3 -Namespace $ns) -join "`n"
+Assert ($out -match '自分の会議' -and $out -notmatch '設計レビュー') 'next with a word finds the next matching event'
+$out = (& $cli next -Now '2026-12-12 00:00' -Namespace $ns) -join "`n"
+Assert ($LASTEXITCODE -eq 0 -and $out -match 'これから始まる予定はありません') 'next with nothing ahead says so and exits 0'
+
+$out = (& $cli show M1 -Namespace $ns) -join "`n"
+Assert ($LASTEXITCODE -eq 0 -and $out -match '^# 設計レビュー' -and $out -match '- 日時: 12/10（木） 10:00-11:00' -and $out -match '- 場所: 会議室B' -and
+    $out -match '- 主催: 佐藤 太郎' -and $out -match '- 自分の返事: 承諾' -and $out -match '- 出席者: 自分; 鈴木 花子' -and $out -match '議題: 設計レビュー') 'show reads an event with its people, reply and body'
+$out = (& $cli show M7 -Namespace $ns) -join "`n"
+Assert ($out -match '- 繰り返し:' -and $out -match '仮承諾') 'show says a recurring event shows the first occurrence'
+$out = (& $cli show M6 -Namespace $ns) -join "`n"
+Assert ($out -match '- 日時: 12/11（金） 終日') 'show prints a one-day all-day event as one day'
+$out = (& $cli show M4 -Json -Namespace $ns) -join "`n" | ConvertFrom-Json
+Assert ($out.kind -eq 'event' -and $out.subject -eq '自分の会議' -and $out.body -match '議題') 'my own private event is shown in full'
+# 共有されている予定表を開くと、その予定は自分のでない置き場所に属する
+$null = Find-OlkitEvent -Namespace $ns -Since ([datetime]'2026-12-10') -Until ([datetime]'2026-12-11') -Who '太郎'
+$out = (& $cli show S1 -Namespace $ns) -join "`n"
+Assert ($out -match '^# （非公開）' -and $out -notmatch '来客|応接室|議題|佐藤') 'a private event in someone else''s calendar shows only its time'
+$out = (& $cli show A1 -Json -Namespace $ns) -join "`n" | ConvertFrom-Json
+Assert ($out.kind -eq 'mail' -and $out.subject -eq '見積の件') 'show still reads mail'
 
 # ---- ファイルの決まり ----
 foreach ($file in Get-ChildItem -LiteralPath $root -Recurse -Filter *.ps1 -File) {

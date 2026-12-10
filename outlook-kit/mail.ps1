@@ -205,13 +205,29 @@ function Get-OlkitMail {
         [Parameter(Mandatory)][string]$Id,
         [ValidateRange(100, 1000000)][int]$MaxChars = 15000
     )
+    return ConvertTo-OlkitMailDetail -Item (Get-OlkitItem $Namespace $Id) -Id $Id -MaxChars $MaxChars
+}
+
+function Get-OlkitEntry {
+    # show の中身。予定は予定の形で、それ以外はメールとして読む
+    param(
+        $Namespace,
+        [Parameter(Mandatory)][string]$Id,
+        [ValidateRange(100, 1000000)][int]$MaxChars = 15000
+    )
     $item = Get-OlkitItem $Namespace $Id
+    if ([string]$item.MessageClass -like 'IPM.Appointment*') { return ConvertTo-OlkitEventDetail -Namespace $Namespace -Item $item -Id $Id -MaxChars $MaxChars }
+    return ConvertTo-OlkitMailDetail -Item $item -Id $Id -MaxChars $MaxChars
+}
+
+function ConvertTo-OlkitMailDetail($item, [string]$Id, [int]$MaxChars) {
     # 本文と宛先は、環境によって Outlook が許可を求める項目。show で 1 件ずつだけ読む。
     $text = [string]$item.Body
     $truncated = $text.Length -gt $MaxChars
     if ($truncated) { $text = $text.Substring(0, $MaxChars) }
     $attachments = @(foreach ($a in $item.Attachments) { [string]$a.FileName })
     return [pscustomobject]@{
+        kind        = 'mail'
         id          = $Id
         subject     = [string]$item.Subject
         from        = [string]$item.SenderName

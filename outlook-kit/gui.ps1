@@ -427,7 +427,7 @@ $calToday = New-GuiButton '今日'
 $calOpen = New-GuiButton 'Outlook で開く'
 $calBar = New-GuiBar @((New-GuiPair 'この日から' $calDate), (New-GuiPair '' $calDays '日'), (New-GuiPair '人・会議室（空なら自分）' $calWho),
     (New-GuiPair '語' $calQuery), $calShow, $calToday, $calOpen)
-$calList = New-GuiList @(@('日付', 110), @('時刻', 110), @('件名', 380), @('場所', 160), @('状態', 140))
+$calList = New-GuiList @(@('日付', 110), @('時刻', 110), @('件名', 320), @('場所', 160), @('状態', 200))
 $calTab.Controls.Add($calList)
 $calTab.Controls.Add($calBar)
 $tabs.TabPages.Add($calTab)
@@ -442,7 +442,7 @@ $calShow.Add_Click({
         foreach ($e in $found.items) {
             $when = if ($e.allDay) { '終日' } else { "$($e.start.Substring(11))-$($e.end.Substring(11))" }
             $subject = if ($e.private -and $hide) { '（非公開）' } else { $e.subject }
-            $state = @($e.busy) + @(if ($e.recurring) { '繰り返し' })
+            $state = @(if ($e.response) { $e.response }) + @($e.busy) + @(if ($e.recurring) { '繰り返し' }) + @(if ($e.overlaps) { '重なり' })
             Add-GuiRow $calList @($e.start.Substring(0, 10), $when, $subject, $e.location, ($state -join '・')) $e.id
         }
         $calList.EndUpdate()

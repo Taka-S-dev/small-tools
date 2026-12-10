@@ -31,6 +31,7 @@ param(
     [string]$SaveTo,
     [string]$Name,
     [switch]$DayPlanner,
+    [switch]$Canceled,
     [switch]$Json,
     [ValidateRange(1, 3600)][int]$TimeoutSec = 60,
     # テストで偽物の Outlook と今の時刻を渡すための口
@@ -53,14 +54,17 @@ $usage = @'
   olkit flagged [-Limit 20]          フラグ付きのメール
   olkit waiting [-Days 14] [-MinDays 0] [-Folder inbox|all]
       送ったのに返事が来ていないメール（同じ話題で、最後に送ったあと受け取ったメールがないもの）
-  olkit show <id> [-MaxChars 15000]  1 件の全文と添付の名前
+  olkit show <id> [-MaxChars 15000]  1 件の全文と添付の名前。予定の id なら、日時・場所・主催・出席者・自分の返事と本文
   olkit thread <id>                  同じ会話のメールを古い順に
   olkit attach <id> -SaveTo <フォルダ> [-Name *.xlsx]   添付を保存（同じ名前があれば上書きせず番号を付ける）
   olkit open <id>                    Outlook の画面で開く
  予定
   olkit today                        今日の予定・フラグ付きのメール・未読の数
-  olkit cal [語] [-Since 日付] [-Until 日付 | -Days 1] [-Who 名前] [-DayPlanner]
+  olkit next [語] [-Who 名前] [-Limit 1]
+      今からあとに始まる次の予定を 90 日先まで探す（終日・中止・辞退したものは除く）。語を渡すと、その語を含む次の予定
+  olkit cal [語] [-Since 日付] [-Until 日付 | -Days 1] [-Who 名前] [-Canceled] [-DayPlanner]
       予定。語を渡すと件名か場所に語を含む予定を、既定で 90 日先まで探す。-Who は共有されている人や会議室の予定表。-DayPlanner は「- [ ] 09:00 - 10:00 件名」の形で出す
+      中止された会議は出さない（-Canceled で出す）。会議には自分の返事（主催・承諾・仮承諾・未返信）、時間が重なる予定には「重なり」と付ける
  人と空き時間
   olkit who <名前>                   アドレス帳の名前・メール・部署・電話
   olkit busy <名前...> [-Since 日付] [-Days 1] [-Interval 30]     空き具合（予定表が共有されていなくても見える）
@@ -149,6 +153,54 @@ function Format-OlkitMail($mail) {
     return $lines -join "`n"
 }
 
+function Format-OlkitWhen($e) {
+    $start = [datetime]$e.start
+    $end = [datetime]$e.end
+    if ($e.allDay) {
+        $last = $end.AddDays(-1)
+        if ($last.Date -le $start.Date) { return "$(Format-OlkitDay $start) 終日" }
+        return "$(Format-OlkitDay $start)〜$(Format-OlkitDay $last) 終日"
+    }
+    if ($end.Date -eq $start.Date) { return "$(Format-OlkitDay $start) $($start.ToString('HH:mm'))-$($end.ToString('HH:mm'))" }
+    return "$(Format-OlkitDay $start) $($start.ToString('HH:mm'))〜$(Format-OlkitDay $end) $($end.ToString('HH:mm'))"
+}
+
+function Format-OlkitEventDetail($detail) {
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add("# $($detail.subject)")
+    $lines.Add("- 日時: $(Format-OlkitWhen $detail)")
+    if ($detail.recurring) { $lines.Add('- 繰り返し: 日時は元の予定（最初の回）のもの。各回の日時は cal で見る') }
+    if ($detail.location) { $lines.Add("- 場所: $($detail.location)") }
+    if ($detail.canceled) { $lines.Add('- 状態: 中止') }
+    if ($detail.organizer) { $lines.Add("- 主催: $($detail.organizer)") }
+    if ($detail.response -and -not $detail.canceled) { $lines.Add("- 自分の返事: $($detail.response)") }
+    if ($detail.required) { $lines.Add("- 出席者: $($detail.required)") }
+    if ($detail.optional) { $lines.Add("- 任意の出席者: $($detail.optional)") }
+    if ($detail.attachments.Count -gt 0) { $lines.Add("- 添付: $($detail.attachments -join ', ')") }
+    if ($detail.body.Trim()) {
+        $lines.Add('')
+        $lines.Add($detail.body.TrimEnd())
+        if ($detail.truncated) { $lines.Add(''); $lines.Add("（$($detail.body.Length) 字で切りました。-MaxChars で増やせます）") }
+    }
+    return $lines -join "`n"
+}
+
+function Format-OlkitNext($found) {
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add("# $($found.owner)の次の予定")
+    if ($found.items.Count -eq 0) {
+        $lines.Add("$(Format-OlkitDay ([datetime]$found.until).AddMinutes(-1)) まで、これから始まる予定はありません。")
+        return $lines -join "`n"
+    }
+    $hide = $found.owner -ne '自分'
+    foreach ($e in $found.items) {
+        $line = Format-OlkitEventLine -entry $e -hidePrivate $hide -now $null
+        $lines.Add("- $(Format-OlkitDay ([datetime]$e.start)) $($line.Substring(2))")
+        $lines.Add("  id: $($e.id)")
+    }
+    return $lines -join "`n"
+}
+
 function Format-OlkitWaiting($waiting) {
     $lines = New-Object System.Collections.Generic.List[string]
     $lines.Add("# 返事が来ていないメール（$($waiting.since) 以降に送ったもの）: $($waiting.items.Count) 件$(if ($waiting.more) { '（ほかにもあります）' })")
@@ -179,8 +231,10 @@ function Format-OlkitEventLine($entry, [bool]$hidePrivate, [Nullable[datetime]]$
     $line = "- $when $subject"
     if ($e.location) { $line += "（$($e.location)）" }
     $notes = @()
+    if ($e.canceled) { $notes += '中止' } elseif ($e.response) { $notes += $e.response }
     if ($e.busy -ne '予定あり') { $notes += $e.busy }
     if ($e.recurring) { $notes += '繰り返し' }
+    if ($e.overlaps) { $notes += '重なり' }
     if ($null -ne $now -and -not $e.allDay -and [datetime]$e.end -le $now) { $notes += '済' }
     if ($notes.Count -gt 0) { $line += " [$($notes -join '・')]" }
     return $line
@@ -318,8 +372,8 @@ try {
         'show' {
             $id = Get-OlkitId 'show'
             if ($MaxChars -lt 100) { throw [OlkitError]::new('-MaxChars は 100 以上で指定してください。') }
-            $mail = Invoke-OlkitAction 'Get-OlkitMail' @{ Id = $id; MaxChars = $MaxChars }
-            Write-OlkitResult $mail { param($v) Format-OlkitMail $v }
+            $entry = Invoke-OlkitAction 'Get-OlkitEntry' @{ Id = $id; MaxChars = $MaxChars }
+            Write-OlkitResult $entry { param($v) if ($v.kind -eq 'event') { Format-OlkitEventDetail $v } else { Format-OlkitMail $v } }
         }
         'thread' {
             $thread = Invoke-OlkitAction 'Get-OlkitThread' @{ Id = (Get-OlkitId 'thread'); Limit = (Get-OlkitLimit 50 500) }
@@ -341,9 +395,20 @@ try {
             # 語で探すときは、期間を言われなければ先の予定まで広く見る
             $span = if ($Days -gt 0) { $Days } elseif ($query) { 90 } else { 1 }
             $end = if ($null -ne $untilDate) { $untilDate } else { $start.Date.AddDays($span) }
-            $found = Invoke-OlkitAction 'Find-OlkitEvent' @{ Since = $start; Until = $end; Who = $Who; Query = $query; Limit = (Get-OlkitLimit 200 1000) }
+            $found = Invoke-OlkitAction 'Find-OlkitEvent' @{
+                Since = $start; Until = $end; Who = $Who; Query = $query; Limit = (Get-OlkitLimit 200 1000); IncludeCanceled = [bool]$Canceled
+            }
             if ($DayPlanner -and -not $Json) { Format-OlkitDayPlanner $found }
             else { Write-OlkitResult $found { param($v) Format-OlkitEventList $v } }
+        }
+        'next' {
+            # 「次の予定」は今から先に始まるもの。期間は語の有無によらず広く見る（見つかった時点で読むのをやめる）
+            $current = Get-OlkitNow
+            $found = Invoke-OlkitAction 'Find-OlkitEvent' @{
+                Since = $current; Until = $current.Date.AddDays($(if ($Days -gt 0) { $Days } else { 90 }))
+                Who = $Who; Query = ($Rest -join ' '); Limit = (Get-OlkitLimit 1 50); Upcoming = $true
+            }
+            Write-OlkitResult $found { param($v) Format-OlkitNext $v }
         }
         'today' {
             $day = if ($null -ne $sinceDate) { $sinceDate.Date } else { [datetime]::Today }

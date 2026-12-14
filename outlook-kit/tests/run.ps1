@@ -636,6 +636,24 @@ $guiNs = New-FakeNamespace $mails @{} @() @{} '' @($latest)
     Assert ($script:baseIsIndex -and $script:shown.Count -eq 4) 'the loaded list comes back'
     Set-FindBase @() $true
     Assert ($findList.VirtualListSize -eq 0 -and $findStatus.Text -match '^0 / 0') 'an empty list shows no rows (a lone empty row once broke the window)'
+    Set-FindBase $script:indexItems $true
+
+    # 条件で探す・返事待ち・会話は、同じ一覧に出して、Esc で読み込んだ一覧に戻る
+    Switch-MailCondition
+    Assert ($findCondToggle.Text -match '閉じる') 'the condition fields open from the mail tab'
+    $mailQuery.Text = '見積'
+    Invoke-MailSearch
+    Assert (-not $script:baseIsIndex -and $script:shown.Count -eq 3 -and $findStatus.Text -match '条件で探した結果' -and $findStatus.Text -match 'Esc') 'a condition search fills the same list and says how to go back'
+    Assert ((Get-FindSelectedId) -eq $script:shown[0].id) 'the first result is selected so its body shows'
+    Invoke-MailThread
+    Assert ($findStatus.Text -match '会話「見積の件」' -and @($script:shown | Where-Object { $_.folder -match '選んでいた' }).Count -eq 1) 'the conversation of the selected mail fills the list, marking the selected one'
+    Invoke-MailWaiting
+    Assert ($findStatus.Text -match '返事が来ていないメール' -and -not $script:baseIsIndex) 'mail waiting for a reply fills the same list'
+    Set-FindBase $script:indexItems $true
+    Assert ($script:baseIsIndex -and $script:shown.Count -eq 4) 'the loaded list comes back after a search'
+    $findList.SelectedIndices.Clear()
+    Invoke-MailThread
+    Assert ($messageLabel.Text -match '選んでください') 'asking for a conversation with nothing selected says what to do'
     $form.Dispose()
 }
 
@@ -704,6 +722,57 @@ Assert ($out -match '^# （非公開）' -and $out -notmatch '来客|応接室|�
 $out = (& $cli show A1 -Json -Namespace $ns) -join "`n" | ConvertFrom-Json
 Assert ($out.kind -eq 'mail' -and $out.subject -eq '見積の件') 'show still reads mail'
 
+# 予定のタブ: 既定は 1 年前から 1 年先まで。から・まで は任意で絞る
+& {
+    $null = . (Join-Path $root 'gui.ps1') -NoShow -Namespace (New-FakeNamespace $mails @{} $meetings)
+    $range = Get-GuiCalendarRange ([datetime]'2026-12-11')
+    Assert ($range.Since -eq [datetime]'2025-12-11' -and $range.Until -eq [datetime]'2027-12-11') 'the calendar tab reads a year back and a year ahead by default'
+    $null = $calList.Handle
+    Invoke-CalendarShow ([datetime]'2026-12-11')
+    Assert ($calList.Items.Count -eq 6 -and $calList.SelectedIndices[0] -eq 4 -and $calList.Items[4].SubItems[2].Text -eq '休み') 'the calendar tab lists past and future events and selects the first one from today'
+    $calQuery.Text = '定例'
+    Invoke-CalendarShow ([datetime]'2026-12-11')
+    Assert ($calList.Items.Count -eq 1 -and $calList.Items[0].SubItems[4].Text -match '仮承諾') 'a word searches the whole default range'
+    $calQuery.Text = ''
+    $calFrom.Value = [datetime]'2026-12-10'; $calFrom.Checked = $true
+    $calUntil.Value = [datetime]'2026-12-10'; $calUntil.Checked = $true
+    Invoke-CalendarShow ([datetime]'2026-12-11')
+    Assert ($calList.Items.Count -eq 4 -and $calList.SelectedIndices[0] -eq 3) 'from and until narrow the range, until included; with nothing ahead the last one is selected'
+    $script:guiBusy = $true
+    Invoke-GuiWhenIdle { Invoke-CalendarShow }
+    Assert ($guiPendingTimer.Enabled -and $null -ne $script:guiPending -and $waitLabel.Text -match '前の読み込みが終わったら') 'an action asked for during another load waits for it instead of being dropped'
+    $guiPendingTimer.Stop(); $script:guiPending = $null; $script:guiBusy = $false
+
+    # 「まで」が「から」より前: ダイアログで止めずに、下の帯で知らせる
+    $calFrom.Value = [datetime]'2026-12-12'; $calUntil.Value = [datetime]'2026-12-10'
+    Invoke-CalendarShow ([datetime]'2026-12-11')
+    Assert ($messageLabel.Text -match '「まで」を「から」より後') 'a mistake is shown in the message bar instead of a dialog'
+    Hide-GuiMessage
+    $calFrom.Checked = $false; $calUntil.Checked = $false
+
+    # 閉じ始めたら、それ以降は Outlook を読まない（閉じたのに次の読み込みを始めて、閉じられなくなっていた）
+    $script:guiClosing = $true
+    Assert ($null -eq (Invoke-GuiAction 'Get-OlkitCalendarList' @{})) 'nothing is read from Outlook once the window is closing'
+    $script:ranWhileClosing = $false
+    Invoke-GuiWhenIdle { $script:ranWhileClosing = $true }
+    Assert (-not $script:ranWhileClosing -and -not $guiPendingTimer.Enabled) 'actions asked for while closing are dropped, not queued'
+    $script:guiClosing = $false
+
+    # 読み込みが長引く間はボタンを押せなくする
+    Set-GuiButtonState $false
+    Assert (-not $calShow.Enabled -and -not $findLoad.Enabled -and -not $freeFind.Enabled) 'buttons are disabled while Outlook is slow'
+    Set-GuiButtonState $true
+    Assert ($calShow.Enabled -and $roomFind.Enabled) 'buttons come back when it finishes'
+
+    # 選んだ予定の中身を下に出す
+    Show-CalendarDetail 'M1'
+    Assert ($calText.Text -match '件名: 設計レビュー' -and $calText.Text -match '主催: 佐藤 太郎' -and $calText.Text -match '自分の返事: 承諾' -and $calText.Text -match '議題: 設計レビュー') 'the selected event is shown below the list with its people and body'
+    Show-CalendarDetail 'M7'
+    Assert ($calText.Text -match '繰り返し:') 'a recurring event says its time is the first occurrence'
+    Assert ($calBar.Controls.Count -eq 2 -and $freeBar.Controls.Count -eq 3) 'the bars are laid out in fixed rows'
+    $form.Dispose()
+}
+
 # ---- 追加してある予定表（人・会議室・部署のグループ）から選ぶ ----
 $roomEvents = @((New-FakeEvent 'R1' '部屋の予約' ([datetime]'2026-12-10 15:00') ([datetime]'2026-12-10 16:00')))
 $taroEvents = @((New-FakeEvent 'T1' '外回り' ([datetime]'2026-12-10 09:00') ([datetime]'2026-12-10 12:00') 2 $false '' $false 2))
@@ -740,6 +809,91 @@ Assert ($out.items.Count -eq 2 -and $out.items[0].key -eq '営業部 / 会議室
 $null = & $cli calendars -Namespace (New-FakeNamespace $mails @{} $meetings) 2>$null
 Assert ($LASTEXITCODE -eq 1) 'calendars exits 1 when the list cannot be read'
 
+& {
+    $null = . (Join-Path $root 'gui.ps1') -NoShow -Namespace $ns
+    $script:indexItems = @([pscustomobject]@{ from = '鈴木 花子' }, [pscustomobject]@{ from = '佐藤 太郎' }, [pscustomobject]@{ from = '鈴木 花子' })
+    Invoke-CalendarFirstLoad
+    Assert ($script:navCalendars.Count -eq 4 -and $script:navCalendars[3].room) 'the calendar tab reads the added calendars, marking the rooms group'
+
+    # 予定表の欄（1 つだけ選ぶ）
+    Set-GuiPickerText $calWho '議室'
+    Update-GuiPicker $calWho -focused $true
+    Assert ($calWho.List.Items.Count -eq 2 -and $calWho.List.SelectedIndex -eq 0 -and $calWho.List.Items[0] -match '会議室A　（営業部）') 'typing in the calendar box lists matching candidates with their groups'
+    Assert (Select-GuiPicker $calWho) 'Enter picks the highlighted candidate'
+    Assert ($calWho.Text.Text -eq '営業部 / 会議室A' -and $form.Text -match '会議室Aの予定') 'a name that appears in two groups is filled in with its group, and the calendar is shown'
+    Set-GuiPickerText $calWho 'sato'
+    Update-GuiPicker $calWho -focused $true
+    Assert ($calWho.List.SelectedIndex -eq -1 -and -not (Select-GuiPicker $calWho)) 'with no candidate, Enter uses the typed name as it is'
+    Set-GuiPickerText $calWho ''
+    Update-GuiPicker $calWho -focused $true
+    Assert ($calWho.List.Items.Count -eq 4 -and $calWho.List.SelectedIndex -eq -1) 'an empty box lists every candidate but picks none, so Enter shows my own calendar'
+
+    # 相手の欄（複数を選ぶ）: 追加してある人と最近の差出人から。会議室のグループは出さない
+    Set-GuiPickerText $freeNames ''
+    Update-GuiPicker $freeNames -focused $true
+    $labels = @($freeNames.List.Items)
+    Assert ($labels.Count -eq 4 -and $labels -contains '佐藤 太郎　（営業部）' -and $labels -contains '鈴木 花子　（最近のメール）' -and
+        $labels -contains '会議室A　（営業部）' -and @($labels | Where-Object { $_ -match '（会議室）' }).Count -eq 0) 'the people box offers added people and recent senders once each, without the rooms group'
+    Set-GuiPickerText $freeNames '花子'
+    Update-GuiPicker $freeNames -focused $true
+    $null = Select-GuiPicker $freeNames
+    Assert ($freeNames.Values.Count -eq 1 -and $freeNames.Values[0] -eq '鈴木 花子' -and $freeNames.Text.Text -eq '' -and $freeNames.Panel.Controls[0].Text -eq '鈴木 花子 ×') 'Enter adds the person as a removable name and clears the box for the next one'
+    Update-GuiPicker $freeNames -focused $true
+    Assert (@($freeNames.List.Items) -notcontains '鈴木 花子　（最近のメール）') 'a person already added is not offered again'
+    Set-GuiPickerText $freeNames '山田'
+    Update-GuiPicker $freeNames -focused $true
+    $null = Select-GuiPicker $freeNames
+    Set-GuiPickerText $freeNames '田中, 高橋'
+    $names = Get-GuiPickedName $freeNames
+    Assert ((@($names) -join '|') -eq '鈴木 花子|山田|田中|高橋') 'a name not in the candidates is added as typed, and names still being typed count too'
+    $key = New-Object Windows.Forms.KeyEventArgs ([Windows.Forms.Keys]::Back)
+    Set-GuiPickerText $freeNames ''
+    Invoke-GuiPickerKey $freeNames $key
+    Assert ($freeNames.Values.Count -eq 1 -and $freeNames.Panel.Controls.Count -eq 2) 'Backspace in an empty box removes the last name'
+    Remove-GuiPickerValue $freeNames '鈴木 花子'
+    Assert ($freeNames.Values.Count -eq 0 -and $freeNames.Panel.Controls.Count -eq 1) 'a name can be removed with its button'
+
+    # 会議室の欄: 会議室のグループを先に出す
+    Set-GuiPickerText $roomNames ''
+    Update-GuiPicker $roomNames -focused $true
+    Assert ($roomNames.List.Items[0] -eq '会議室A　（会議室）' -and $roomNames.List.Items.Count -eq 3) 'the room box offers the rooms group first, each name once'
+
+    # 差出人の欄: 最近の差出人から
+    Set-GuiPickerText $mailFrom '鈴木'
+    Update-GuiPicker $mailFrom -focused $true
+    Assert ($mailFrom.List.Items.Count -eq 1 -and $mailFrom.List.Items[0] -eq '鈴木 花子') 'the sender box offers recent senders'
+
+    # フォルダの欄は日本語の名前を見せ、olkit のキーワードで渡す
+    Assert ($mailFolder.Text -eq '受信トレイ' -and (Get-GuiFolder $mailFolder) -eq 'inbox' -and $findFolder.Text -eq 'すべてのフォルダ' -and (Get-GuiFolder $findFolder) -eq 'all') 'folder boxes show Japanese names and pass the keywords'
+    $mailFolder.Text = '受信トレイ/案件A'
+    Assert ((Get-GuiFolder $mailFolder) -eq '受信トレイ/案件A') 'a typed folder path is passed as it is'
+    $form.Dispose()
+}
+
+# ---- 画面の設定を覚える ----
+$settingsDir = Join-Path ([IO.Path]::GetTempPath()) ("olkit-test-" + [guid]::NewGuid().ToString('N'))
+$settingsFile = Join-Path $settingsDir 'settings.json'
+& {
+    $null = . (Join-Path $root 'gui.ps1') -NoShow -Namespace (New-FakeNamespace $mails @{}) -SettingsPath $settingsFile
+    $findDays.Value = 30; $findFolder.Text = '受信トレイ'; $freeBetween.Text = '10:00-17:00'; $freeLunch.Checked = $true; $freeMinutes.Value = 30
+    Save-GuiSetting
+    $form.Dispose()
+}
+Assert (Test-Path -LiteralPath $settingsFile) 'the window settings are saved'
+$saved = Get-Content -LiteralPath $settingsFile -Raw | ConvertFrom-Json
+Assert ($null -eq $saved.PSObject.Properties['names'] -and $saved.findDays -eq 30) 'only window settings are saved, not names or mail'
+& {
+    $null = . (Join-Path $root 'gui.ps1') -NoShow -Namespace (New-FakeNamespace $mails @{}) -SettingsPath $settingsFile
+    Assert ($findDays.Value -eq 30 -and $findFolder.Text -eq '受信トレイ' -and $freeBetween.Text -eq '10:00-17:00' -and $freeLunch.Checked -and $freeMinutes.Value -eq 30) 'saved settings come back the next time'
+    $form.Dispose()
+}
+[IO.File]::WriteAllText($settingsFile, '{ broken')
+& {
+    $null = . (Join-Path $root 'gui.ps1') -NoShow -Namespace (New-FakeNamespace $mails @{}) -SettingsPath $settingsFile
+    Assert ($findDays.Value -eq 90) 'a broken settings file is ignored'
+    $form.Dispose()
+}
+Remove-Item -LiteralPath $settingsDir -Recurse -Force
 
 # ---- ファイルの決まり ----
 foreach ($file in Get-ChildItem -LiteralPath $root -Recurse -Filter *.ps1 -File) {

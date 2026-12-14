@@ -62,8 +62,9 @@ $usage = @'
   olkit today                        今日の予定・フラグ付きのメール・未読の数
   olkit next [語] [-Who 名前] [-Limit 1]
       今からあとに始まる次の予定を 90 日先まで探す（終日・中止・辞退したものは除く）。語を渡すと、その語を含む次の予定
+  olkit calendars [語]                Outlook の予定表に追加してある人・会議室・部署の予定表の一覧。語で絞る（途中の文字でも当たる）
   olkit cal [語] [-Since 日付] [-Until 日付 | -Days 1] [-Who 名前] [-Canceled] [-DayPlanner]
-      予定。語を渡すと件名か場所に語を含む予定を、既定で 90 日先まで探す。-Who は共有されている人や会議室の予定表。-DayPlanner は「- [ ] 09:00 - 10:00 件名」の形で出す
+      予定。語を渡すと件名か場所に語を含む予定を、既定で 90 日先まで探す。-Who は見る予定表（calendars に出る名前か「グループ / 名前」、またはアドレス帳の名前）。-DayPlanner は「- [ ] 09:00 - 10:00 件名」の形で出す
       中止された会議は出さない（-Canceled で出す）。会議には自分の返事（主催・承諾・仮承諾・未返信）、時間が重なる予定には「重なり」と付ける
  人と空き時間
   olkit who <名前>                   アドレス帳の名前・メール・部署・電話
@@ -192,11 +193,22 @@ function Format-OlkitNext($found) {
         $lines.Add("$(Format-OlkitDay ([datetime]$found.until).AddMinutes(-1)) まで、これから始まる予定はありません。")
         return $lines -join "`n"
     }
-    $hide = $found.owner -ne '自分'
+    $hide = -not $found.mine
     foreach ($e in $found.items) {
         $line = Format-OlkitEventLine -entry $e -hidePrivate $hide -now $null
         $lines.Add("- $(Format-OlkitDay ([datetime]$e.start)) $($line.Substring(2))")
         $lines.Add("  id: $($e.id)")
+    }
+    return $lines -join "`n"
+}
+
+function Format-OlkitCalendarList($list) {
+    if ($list.items.Count -eq 0) { return 'Outlook の予定表に追加してある予定表は見つかりませんでした。' }
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add("# 追加してある予定表: $($list.items.Count) 件（cal -Who '<名前>' で予定を見る。同じ名前があれば 'グループ / 名前'）")
+    foreach ($group in ($list.items | Group-Object group)) {
+        $lines.Add("## $($group.Name)")
+        foreach ($c in $group.Group) { $lines.Add("- $($c.name)") }
     }
     return $lines -join "`n"
 }
@@ -247,7 +259,7 @@ function Format-OlkitEventList($found) {
     $range = if ($from.Date -eq $to.Date) { Format-OlkitDay $from } else { "$(Format-OlkitDay $from)〜$(Format-OlkitDay $to)" }
     $lines.Add("# $($found.owner)の予定 $range`: $($found.items.Count) 件$(if ($found.more) { '（ほかにもあります。期間を狭める）' })")
     if ($found.items.Count -eq 0) { $lines.Add('予定はありません。'); return $lines -join "`n" }
-    $hide = $found.owner -ne '自分'
+    $hide = -not $found.mine
     foreach ($group in ($found.items | Group-Object { $_.start.Substring(0, 10) })) {
         $lines.Add("## $(Format-OlkitDay ([datetime]$group.Name))")
         foreach ($e in $group.Group) {
@@ -409,6 +421,11 @@ try {
                 Who = $Who; Query = ($Rest -join ' '); Limit = (Get-OlkitLimit 1 50); Upcoming = $true
             }
             Write-OlkitResult $found { param($v) Format-OlkitNext $v }
+        }
+        'calendars' {
+            $list = Invoke-OlkitAction 'Get-OlkitCalendarList' @{ Query = ($Rest -join ' ') }
+            if ($list.error) { throw [OlkitError]::new($list.error) }
+            Write-OlkitResult $list { param($v) Format-OlkitCalendarList $v }
         }
         'today' {
             $day = if ($null -ne $sinceDate) { $sinceDate.Date } else { [datetime]::Today }

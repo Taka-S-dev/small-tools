@@ -170,6 +170,27 @@ function New-FakeNamespace([object[]]$mails, [hashtable]$log, [object[]]$events 
     return $ns
 }
 
+function Add-FakeNavigation($ns, [object[]]$groups) {
+    # Outlook の予定表の左側（追加してある予定表のグループ）をまねる。groups は @{ Name; Folders = @(@{ Name; Events; Store }) }
+    $navGroups = @(foreach ($g in $groups) {
+            [pscustomobject]@{
+                Name              = $g.Name
+                GroupType         = $(if ($g.ContainsKey('Type')) { $g.Type } else { 0 })
+                NavigationFolders = @(foreach ($f in $g.Folders) {
+                        [pscustomobject]@{ DisplayName = $f.Name; Folder = (New-FakeCalendar $f.Events $ns.Log $f.Store) }
+                    })
+            }
+        })
+    $module = [pscustomobject]@{ NavigationGroups = $navGroups }
+    $modules = [pscustomobject]@{ Module = $module }
+    $modules | Add-Member ScriptMethod GetNavigationModule { param($type) if ($type -eq 1) { $this.Module } else { throw 'not calendar' } }
+    $explorer = [pscustomobject]@{ NavigationPane = [pscustomobject]@{ Modules = $modules } }
+    $app = [pscustomobject]@{ Explorer = $explorer }
+    $app | Add-Member ScriptMethod ActiveExplorer { $this.Explorer }
+    $ns | Add-Member -Force NoteProperty Application $app
+    $ns.Folders[9] | Add-Member -Force NoteProperty StoreID 'me'
+}
+
 function New-FakeMail([string]$id, [string]$subject, [string]$from, [datetime]$received, [bool]$unread, [string]$body = '', [string[]]$attachments = @(), [string]$topic = '') {
     $mail = [pscustomobject]@{
         EntryID = $id; Subject = $subject; SenderName = $from; ReceivedTime = $received; UnRead = $unread
@@ -682,6 +703,43 @@ $out = (& $cli show S1 -Namespace $ns) -join "`n"
 Assert ($out -match '^# （非公開）' -and $out -notmatch '来客|応接室|議題|佐藤') 'a private event in someone else''s calendar shows only its time'
 $out = (& $cli show A1 -Json -Namespace $ns) -join "`n" | ConvertFrom-Json
 Assert ($out.kind -eq 'mail' -and $out.subject -eq '見積の件') 'show still reads mail'
+
+# ---- 追加してある予定表（人・会議室・部署のグループ）から選ぶ ----
+$roomEvents = @((New-FakeEvent 'R1' '部屋の予約' ([datetime]'2026-12-10 15:00') ([datetime]'2026-12-10 16:00')))
+$taroEvents = @((New-FakeEvent 'T1' '外回り' ([datetime]'2026-12-10 09:00') ([datetime]'2026-12-10 12:00') 2 $false '' $false 2))
+$mySubEvents = @((New-FakeEvent 'P1' '習い事' ([datetime]'2026-12-10 19:00') ([datetime]'2026-12-10 20:00') 2 $false '' $false 2))
+$ns = New-FakeNamespace $mails @{} $meetings
+Add-FakeNavigation $ns @(
+    @{ Name = 'マイ予定表'; Folders = @(@{ Name = '趣味'; Events = $mySubEvents; Store = 'me' }) },
+    @{ Name = '営業部'; Folders = @(@{ Name = '佐藤 太郎'; Events = $taroEvents; Store = 'other' }, @{ Name = '会議室A'; Events = $roomEvents; Store = 'other' }) },
+    @{ Name = '会議室'; Type = 5; Folders = @(@{ Name = '会議室A'; Events = $roomEvents; Store = 'other' }) }
+)
+$list = Get-OlkitCalendarList -Namespace $ns
+Assert ($list.items.Count -eq 4 -and $list.items[1].key -eq '営業部 / 佐藤 太郎' -and -not $list.error) 'the calendars added in Outlook are listed with their groups'
+$list = Get-OlkitCalendarList -Namespace $ns -Query '議室 -会議室 '
+Assert ($list.items.Count -eq 0) 'the calendar list is narrowed like the other searches'
+$list = Get-OlkitCalendarList -Namespace $ns -Query '営業 議室'
+Assert ($list.items.Count -eq 1 -and $list.items[0].name -eq '会議室A') 'words match the group and the name together, even in the middle'
+$list = Get-OlkitCalendarList -Namespace (New-FakeNamespace $mails @{} $meetings)
+Assert ($list.items.Count -eq 0 -and $list.error -match '読めませんでした') 'a calendar list that cannot be read is reported, not thrown'
+
+$found = Find-OlkitEvent -Namespace $ns -Since ([datetime]'2026-12-10') -Until ([datetime]'2026-12-11') -Who '佐藤太郎'
+Assert ($found.owner -eq '佐藤 太郎' -and -not $found.mine -and $found.items[0].id -eq 'T1') 'an added calendar is opened directly by its name, ignoring spaces'
+$found = Find-OlkitEvent -Namespace $ns -Since ([datetime]'2026-12-10') -Until ([datetime]'2026-12-11') -Who '会議室/会議室A'
+Assert ($found.owner -eq '会議室A' -and $found.items[0].id -eq 'R1') 'an added calendar can be named with its group'
+$found = Find-OlkitEvent -Namespace $ns -Since ([datetime]'2026-12-10') -Until ([datetime]'2026-12-11') -Who '趣味'
+Assert ($found.mine -and $found.items[0].subject -eq '習い事') 'one of my own added calendars counts as mine'
+$out = (& $cli cal -Who 趣味 -Since 2026-12-10 -Namespace $ns) -join "`n"
+Assert ($out -match '19:00-20:00 習い事' -and $out -notmatch '（非公開）') 'private events in my own added calendar are shown'
+$out = (& $cli cal -Who 佐藤太郎 -Since 2026-12-10 -Namespace $ns) -join "`n"
+Assert ($out -match '# 佐藤 太郎の予定' -and $out -match '（非公開）' -and $out -notmatch '外回り') 'private events in someone else''s added calendar stay hidden'
+$out = (& $cli calendars -Namespace $ns) -join "`n"
+Assert ($LASTEXITCODE -eq 0 -and $out -match '^# 追加してある予定表: 4 件' -and $out -match '## 営業部' -and $out -match '- 佐藤 太郎') 'calendars prints the added calendars by group'
+$out = (& $cli calendars 議室 -Json -Namespace $ns) -join "`n" | ConvertFrom-Json
+Assert ($out.items.Count -eq 2 -and $out.items[0].key -eq '営業部 / 会議室A') 'calendars -Json prints the matching calendars'
+$null = & $cli calendars -Namespace (New-FakeNamespace $mails @{} $meetings) 2>$null
+Assert ($LASTEXITCODE -eq 1) 'calendars exits 1 when the list cannot be read'
+
 
 # ---- ファイルの決まり ----
 foreach ($file in Get-ChildItem -LiteralPath $root -Recurse -Filter *.ps1 -File) {

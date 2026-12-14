@@ -65,12 +65,67 @@ function Get-OlkitOverlap($events) {
     return , @(for ($i = 0; $i -lt $timed.Count; $i++) { if ($hit[$i]) { $timed[$i] } })
 }
 
+function Get-OlkitNavigationCalendar($Namespace) {
+    # Outlook の予定表の左側に追加してある予定表（人・会議室・部署のグループ）を、グループの順にたどる。
+    # 予定表を開くのは選ばれたときだけにする（共有の予定表を開くと、読み込みに時間がかかることがある）
+    $app = $Namespace.Application
+    $explorer = $app.ActiveExplorer()
+    # Outlook の画面が開いていなくても、見えない画面を作れば一覧を読める
+    if ($null -eq $explorer) { $explorer = $Namespace.GetDefaultFolder($script:OlkitCalendarFolderId).GetExplorer() }
+    # 1 は予定表のモジュール（olModuleCalendar）
+    $module = $explorer.NavigationPane.Modules.GetNavigationModule(1)
+    foreach ($group in $module.NavigationGroups) {
+        # GroupType の 5 は Outlook が作る会議室のグループ（olRoomsGroup）
+        $room = [int]$group.GroupType -eq 5
+        foreach ($navFolder in $group.NavigationFolders) {
+            [pscustomobject]@{ group = [string]$group.Name; name = [string]$navFolder.DisplayName; room = $room; navFolder = $navFolder }
+        }
+    }
+}
+
+function Get-OlkitCalendarList {
+    # 追加してある予定表の一覧。語を渡すと、グループ名と名前で絞る（空白で AND、頭に - で除外、途中の文字でも当たる）。
+    # 読めなかったときは投げずに error に理由を入れる（画面では候補が出ないだけにする）
+    param($Namespace, [string]$Query)
+    try {
+        $all = @(Get-OlkitNavigationCalendar $Namespace)
+    } catch {
+        return [pscustomobject]@{ items = @(); error = "Outlook の予定表の一覧を読めませんでした: $($_.Exception.Message)" }
+    }
+    $matcher = Get-OlkitMatcher $Query
+    $items = @(foreach ($c in $all) {
+            if (Test-OlkitMatch $matcher (ConvertTo-OlkitSearchKey "$($c.group)`t$($c.name)")) {
+                [pscustomobject]@{ group = $c.group; name = $c.name; key = "$($c.group) / $($c.name)"; room = $c.room }
+            }
+        })
+    return [pscustomobject]@{ items = $items; error = '' }
+}
+
+function Find-OlkitNavigationFolder($Namespace, [string]$Who) {
+    # 追加してある予定表から、「グループ / 名前」か名前がそのまま同じものを探す。読めなければ $null（アドレス帳で引く）
+    try {
+        $all = @(Get-OlkitNavigationCalendar $Namespace)
+    } catch {
+        return $null
+    }
+    # 空白の有無では外さない（「営業部/佐藤 太郎」も「営業部 / 佐藤太郎」も同じ）
+    $squash = { param($text) (ConvertTo-OlkitSearchKey $text) -replace '\s+', '' }
+    $target = & $squash $Who
+    foreach ($c in $all) {
+        if ((& $squash "$($c.group)/$($c.name)") -eq $target) { return $c }
+    }
+    foreach ($c in $all) {
+        if ((& $squash $c.name) -eq $target) { return $c }
+    }
+    return $null
+}
+
 function Find-OlkitEvent {
     param(
         $Namespace,
         [Parameter(Mandatory)][datetime]$Since,
         [Parameter(Mandatory)][datetime]$Until,
-        # 共有されている人・会議室の予定表。空なら自分
+        # 見る予定表。空なら自分。Outlook に追加してある予定表の名前（「グループ / 名前」でも）か、アドレス帳で 1 人に決まる名前
         [string]$Who,
         # 件名か場所に含む語（空ならすべて）。空白で区切ると AND、頭に - で除外
         [string]$Query,
@@ -82,7 +137,19 @@ function Find-OlkitEvent {
     )
     if ($Until -le $Since) { throw [OlkitError]::new('期間の終わりが始まりより前です。') }
     $owner = '自分'
-    if ($Who) {
+    $mine = $true
+    $navigation = if ($Who) { Find-OlkitNavigationFolder $Namespace $Who } else { $null }
+    if ($null -ne $navigation) {
+        $owner = $navigation.name
+        try {
+            $folder = $navigation.navFolder.Folder
+        } catch {
+            throw [OlkitError]::new("$owner の予定表は開けません（共有が外されたか、権限がありません）。空いているかどうかだけなら olkit busy で見られます。")
+        }
+        # 「マイ予定表」に足した自分の予定表もある。自分のメールボックスのものなら、非公開の予定も隠さない
+        $mine = [string]$folder.StoreID -eq [string]$Namespace.GetDefaultFolder($script:OlkitCalendarFolderId).StoreID
+    } elseif ($Who) {
+        $mine = $false
         $recipient = Resolve-OlkitRecipient -Namespace $Namespace -Name $Who
         $owner = [string]$recipient.Name
         try {
@@ -120,6 +187,7 @@ function Find-OlkitEvent {
     foreach ($e in (Get-OlkitOverlap $events)) { $e.overlaps = $true }
     return [pscustomobject]@{
         owner = $owner
+        mine  = $mine
         since = $Since.ToString('yyyy-MM-dd HH:mm')
         until = $Until.ToString('yyyy-MM-dd HH:mm')
         items = $events.ToArray()

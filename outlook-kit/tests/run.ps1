@@ -730,17 +730,19 @@ Assert ($out -match '^# （非公開）' -and $out -notmatch '来客|応接室|�
 $out = (& $cli show A1 -Json -Namespace $ns) -join "`n" | ConvertFrom-Json
 Assert ($out.kind -eq 'mail' -and $out.subject -eq '見積の件') 'show still reads mail'
 
-# 予定のタブ: 既定は 1 年前から 1 年先まで。から・まで は任意で絞る
+# 予定のタブ: 既定は今日から 1 年先まで、語で探すときは 1 年前から。から・まで は任意で絞る
 & {
     $null = . (Join-Path $root 'gui.ps1') -NoShow -Namespace (New-FakeNamespace $mails @{} $meetings)
     $range = Get-GuiCalendarRange ([datetime]'2026-12-11')
-    Assert ($range.Since -eq [datetime]'2025-12-11' -and $range.Until -eq [datetime]'2027-12-11') 'the calendar tab reads a year back and a year ahead by default'
+    Assert ($range.Since -eq [datetime]'2026-12-11' -and $range.Until -eq [datetime]'2027-12-11') 'the calendar tab reads from today to a year ahead by default'
     $null = $calList.Handle
     Invoke-CalendarShow ([datetime]'2026-12-11')
-    Assert ($calList.Items.Count -eq 6 -and $calList.SelectedIndices[0] -eq 4 -and $calList.Items[4].SubItems[2].Text -eq '休み') 'the calendar tab lists past and future events and selects the first one from today'
+    Assert ($calList.Items.Count -eq 2 -and $calList.SelectedIndices[0] -eq 0 -and $calList.Items[0].SubItems[2].Text -eq '休み') 'the calendar tab lists the events from today and selects the first one'
     $calQuery.Text = '定例'
+    $range = Get-GuiCalendarRange ([datetime]'2026-12-11')
+    Assert ($range.Since -eq [datetime]'2025-12-11') 'a word searches from a year back'
     Invoke-CalendarShow ([datetime]'2026-12-11')
-    Assert ($calList.Items.Count -eq 1 -and $calList.Items[0].SubItems[4].Text -match '仮承諾') 'a word searches the whole default range'
+    Assert ($calList.Items.Count -eq 1 -and $calList.Items[0].SubItems[4].Text -match '仮承諾') 'a word finds past events too'
     $calQuery.Text = ''
     $calFrom.Value = [datetime]'2026-12-10'; $calFrom.Checked = $true
     $calUntil.Value = [datetime]'2026-12-10'; $calUntil.Checked = $true

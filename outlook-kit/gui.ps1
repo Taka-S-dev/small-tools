@@ -703,7 +703,8 @@ $mailFrom.OnSubmit = { Invoke-MailSearch }
 
 # ---- 予定 ----
 $calTab = New-Object Windows.Forms.TabPage('予定')
-# から・まで は、チェックを入れたときだけ効く。外すと 1 年前から 1 年先まで（終わりのない繰り返しの予定があるので、無限にはできない）
+# から・まで は、チェックを入れたときだけ効く。外すと、語で探すときは 1 年前から、見るだけなら今日から、1 年先まで
+# （終わりのない繰り返しの予定があるので、無限にはできない）
 $calFrom = New-GuiDate $true
 $calUntil = New-GuiDate $true
 $calQuery = New-GuiText 180 '' '含む語（空白で AND）'
@@ -731,8 +732,9 @@ $calWho.OnPick = { Invoke-CalendarShow }
 $calWho.OnSubmit = { Invoke-CalendarShow }
 
 function Get-GuiCalendarRange([datetime]$today) {
-    # 画面の から・まで を、予定を読む期間にする。まで はその日の終わりまで含める
-    $since = if ($calFrom.Checked) { $calFrom.Value.Date } else { $today.AddYears(-1) }
+    # 画面の から・まで を、予定を読む期間にする。まで はその日の終わりまで含める。
+    # 語がなければ今日から読む。予定は古い順に上限まで読むので、過去から読むと多い人では今日に届かない
+    $since = if ($calFrom.Checked) { $calFrom.Value.Date } elseif ($calQuery.Text.Trim()) { $today.AddYears(-1) } else { $today }
     $until = if ($calUntil.Checked) { $calUntil.Value.Date.AddDays(1) } else { $today.AddYears(1) }
     return [pscustomobject]@{ Since = $since; Until = $until }
 }

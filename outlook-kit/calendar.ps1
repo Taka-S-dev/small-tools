@@ -65,9 +65,10 @@ function Get-OlkitOverlap($events) {
     return , @(for ($i = 0; $i -lt $timed.Count; $i++) { if ($hit[$i]) { $timed[$i] } })
 }
 
-function Get-OlkitNavigationCalendar($Namespace) {
+function Get-OlkitNavigationCalendar($Namespace, $Skipped) {
     # Outlook の予定表の左側に追加してある予定表（人・会議室・部署のグループ）を、グループの順にたどる。
-    # 予定表を開くのは選ばれたときだけにする（共有の予定表を開くと、読み込みに時間がかかることがある）
+    # 予定表を開くのは選ばれたときだけにする（共有の予定表を開くと、読み込みに時間がかかることがある）。
+    # 名前を読めない予定表があっても、ほかの予定表は出す。読めなかったもののグループ名を Skipped（リスト）に足す
     $app = $Namespace.Application
     $explorer = $app.ActiveExplorer()
     # Outlook の画面が開いていなくても、見えない画面を作れば一覧を読める
@@ -75,22 +76,36 @@ function Get-OlkitNavigationCalendar($Namespace) {
     # 1 は予定表のモジュール（olModuleCalendar）
     $module = $explorer.NavigationPane.Modules.GetNavigationModule(1)
     foreach ($group in $module.NavigationGroups) {
+        $groupName = try { [string]$group.Name } catch { '（名前を読めないグループ）' }
         # GroupType の 5 は Outlook が作る会議室のグループ（olRoomsGroup）
-        $room = [int]$group.GroupType -eq 5
-        foreach ($navFolder in $group.NavigationFolders) {
-            [pscustomobject]@{ group = [string]$group.Name; name = [string]$navFolder.DisplayName; room = $room; navFolder = $navFolder }
+        $room = try { [int]$group.GroupType -eq 5 } catch { $false }
+        try {
+            foreach ($navFolder in $group.NavigationFolders) {
+                # 読めないときに、投げずに空の名前が返ることもある。どちらも候補にならないので飛ばす
+                $name = try { [string]$navFolder.DisplayName } catch { '' }
+                if (-not $name.Trim()) {
+                    if ($null -ne $Skipped) { $Skipped.Add($groupName) }
+                    continue
+                }
+                [pscustomobject]@{ group = $groupName; name = $name; room = $room; navFolder = $navFolder }
+            }
+        } catch {
+            # グループの中をたどれなくなったら、そのグループの残りだけをあきらめる
+            if ($null -ne $Skipped) { $Skipped.Add($groupName) }
         }
     }
 }
 
 function Get-OlkitCalendarList {
     # 追加してある予定表の一覧。語を渡すと、グループ名と名前で絞る（空白で AND、頭に - で除外、途中の文字でも当たる）。
-    # 読めなかったときは投げずに error に理由を入れる（画面では候補が出ないだけにする）
+    # 読めなかったときは投げずに error に理由を入れる（画面では候補が出ないだけにする）。
+    # skipped は、名前を読めずに飛ばした予定表のグループ名（1 件ごとに 1 つ）
     param($Namespace, [string]$Query)
+    $skipped = New-Object System.Collections.Generic.List[string]
     try {
-        $all = @(Get-OlkitNavigationCalendar $Namespace)
+        $all = @(Get-OlkitNavigationCalendar $Namespace $skipped)
     } catch {
-        return [pscustomobject]@{ items = @(); error = "Outlook の予定表の一覧を読めませんでした: $($_.Exception.Message)" }
+        return [pscustomobject]@{ items = @(); skipped = @(); error = "Outlook の予定表の一覧を読めませんでした: $($_.Exception.Message)" }
     }
     $matcher = Get-OlkitMatcher $Query
     $items = @(foreach ($c in $all) {
@@ -98,7 +113,7 @@ function Get-OlkitCalendarList {
                 [pscustomobject]@{ group = $c.group; name = $c.name; key = "$($c.group) / $($c.name)"; room = $c.room }
             }
         })
-    return [pscustomobject]@{ items = $items; error = '' }
+    return [pscustomobject]@{ items = $items; skipped = @($skipped); error = '' }
 }
 
 function Find-OlkitNavigationFolder($Namespace, [string]$Who) {

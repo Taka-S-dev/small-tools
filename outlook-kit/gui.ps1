@@ -328,14 +328,17 @@ function Get-GuiPickedName($p) {
 
 # 候補の出どころ。予定表の一覧は Outlook に追加してあるもの、差出人は絞り込みのタブで読んだメールから
 $script:navCalendars = @()
-$script:navLoaded = $false
+# 最後に一覧を読みにいった時刻（読めなかったときも入れる。応答しない Outlook を何度も待たない）
+$script:navReadAt = $null
 
-function Initialize-GuiCalendarList {
-    # 追加してある予定表の一覧を 1 回だけ読む。読めなくても候補が出ないだけにする
-    if ($script:navLoaded -or $script:guiBusy) { return }
+function Initialize-GuiCalendarList([switch]$Refresh) {
+    # 追加してある予定表の一覧を読む。ふだんは 1 回だけ。Refresh なら、前回から 1 分たっていれば読み直す
+    # （画面を開いたあとに Outlook で追加した予定表も候補に出す）。読めなくても前の候補を残す
+    if ($script:guiBusy) { return }
+    if ($null -ne $script:navReadAt -and -not ($Refresh -and ([datetime]::Now - $script:navReadAt).TotalSeconds -ge 60)) { return }
+    $script:navReadAt = [datetime]::Now
     $list = Invoke-GuiAction 'Get-OlkitCalendarList' @{}
-    $script:navLoaded = $true
-    if ($list) { $script:navCalendars = @($list.items) }
+    if ($list -and -not $list.error) { $script:navCalendars = @($list.items) }
 }
 
 function Get-GuiCalendarCandidate {
@@ -821,6 +824,9 @@ $tabs.Add_SelectedIndexChanged({
         if ($tabs.SelectedTab -eq $calTab -and -not $script:calLoaded) {
             $script:calLoaded = $true
             Invoke-GuiWhenIdle { Invoke-CalendarFirstLoad }
+        } elseif ($tabs.SelectedTab -eq $calTab -or $tabs.SelectedTab -eq $freeTab) {
+            # 名前の欄のあるタブに来たら、候補の一覧を読み直す（前回から 1 分たっていれば）
+            Invoke-GuiWhenIdle { Initialize-GuiCalendarList -Refresh }
         }
     })
 function Open-CalendarSelected {

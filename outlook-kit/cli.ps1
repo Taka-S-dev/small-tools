@@ -203,12 +203,19 @@ function Format-OlkitNext($found) {
 }
 
 function Format-OlkitCalendarList($list) {
-    if ($list.items.Count -eq 0) { return 'Outlook の予定表に追加してある予定表は見つかりませんでした。' }
     $lines = New-Object System.Collections.Generic.List[string]
-    $lines.Add("# 追加してある予定表: $($list.items.Count) 件（cal -Who '<名前>' で予定を見る。同じ名前があれば 'グループ / 名前'）")
-    foreach ($group in ($list.items | Group-Object group)) {
-        $lines.Add("## $($group.Name)")
-        foreach ($c in $group.Group) { $lines.Add("- $($c.name)") }
+    if ($list.items.Count -eq 0) {
+        $lines.Add('Outlook の予定表に追加してある予定表は見つかりませんでした。')
+    } else {
+        $lines.Add("# 追加してある予定表: $($list.items.Count) 件（cal -Who '<名前>' で予定を見る。同じ名前があれば 'グループ / 名前'）")
+        foreach ($group in ($list.items | Group-Object group)) {
+            $lines.Add("## $($group.Name)")
+            foreach ($c in $group.Group) { $lines.Add("- $($c.name)") }
+        }
+    }
+    if ($list.skipped.Count -gt 0) {
+        $where = (@($list.skipped | Group-Object | ForEach-Object { "$($_.Name) $($_.Count) 件" })) -join '、'
+        $lines.Add("名前を読めなかった予定表: $($list.skipped.Count) 件（$where）。一覧と候補に出ません")
     }
     return $lines -join "`n"
 }

@@ -177,7 +177,14 @@ function Add-FakeNavigation($ns, [object[]]$groups) {
                 Name              = $g.Name
                 GroupType         = $(if ($g.ContainsKey('Type')) { $g.Type } else { 0 })
                 NavigationFolders = @(foreach ($f in $g.Folders) {
-                        [pscustomobject]@{ DisplayName = $f.Name; Folder = (New-FakeCalendar $f.Events $ns.Log $f.Store) }
+                        if ($f.ContainsKey('Broken')) {
+                            # まだ読み込まれていない共有の予定表のように、名前を読むと失敗する
+                            $broken = [pscustomobject]@{ Folder = $null }
+                            $broken | Add-Member ScriptProperty DisplayName { throw 'not loaded yet' }
+                            $broken
+                        } else {
+                            [pscustomobject]@{ DisplayName = $f.Name; Folder = (New-FakeCalendar $f.Events $ns.Log $f.Store) }
+                        }
                     })
             }
         })
@@ -809,11 +816,45 @@ Assert ($out.items.Count -eq 2 -and $out.items[0].key -eq '営業部 / 会議室
 $null = & $cli calendars -Namespace (New-FakeNamespace $mails @{} $meetings) 2>$null
 Assert ($LASTEXITCODE -eq 1) 'calendars exits 1 when the list cannot be read'
 
+# 名前を読めない予定表が 1 件あっても、ほかの予定表は出す
+$brokenNs = New-FakeNamespace $mails @{} $meetings
+Add-FakeNavigation $brokenNs @(
+    @{ Name = '第一課'; Folders = @(@{ Name = '高橋'; Events = @(); Store = 'other' }, @{ Broken = $true }, @{ Name = '田中'; Events = @(); Store = 'other' }) },
+    @{ Name = '会議室'; Type = 5; Folders = @(@{ Name = '会議室A'; Events = $roomEvents; Store = 'other' }) }
+)
+$list = Get-OlkitCalendarList -Namespace $brokenNs
+Assert ($list.items.Count -eq 3 -and $list.items[1].name -eq '田中' -and @($list.skipped) -join ',' -eq '第一課' -and -not $list.error) 'a calendar whose name cannot be read is skipped, and the rest are still listed'
+$out = (& $cli calendars -Namespace $brokenNs) -join "`n"
+Assert ($LASTEXITCODE -eq 0 -and $out -match '- 田中' -and $out -match '名前を読めなかった予定表: 1 件（第一課 1 件）') 'calendars says how many calendars it could not read, and in which group'
+$found = Find-OlkitEvent -Namespace $brokenNs -Since ([datetime]'2026-12-10') -Until ([datetime]'2026-12-11') -Who '会議室A'
+Assert ($found.items[0].id -eq 'R1') 'a calendar after an unreadable one can still be opened by name'
+
 & {
     $null = . (Join-Path $root 'gui.ps1') -NoShow -Namespace $ns
     $script:indexItems = @([pscustomobject]@{ from = '鈴木 花子' }, [pscustomobject]@{ from = '佐藤 太郎' }, [pscustomobject]@{ from = '鈴木 花子' })
     Invoke-CalendarFirstLoad
     Assert ($script:navCalendars.Count -eq 4 -and $script:navCalendars[3].room) 'the calendar tab reads the added calendars, marking the rooms group'
+
+    # 画面を開いたあとに Outlook で追加した予定表も、タブを移ると候補に出る（前回から 1 分たっていれば）
+    $groups = $ns.Application.Explorer.NavigationPane.Modules.Module
+    $saved = $groups.NavigationGroups
+    $groups.NavigationGroups = @($saved) + @([pscustomobject]@{ Name = '第二課'; GroupType = 0; NavigationFolders = @([pscustomobject]@{ DisplayName = '山田'; Folder = $null }) })
+    Initialize-GuiCalendarList -Refresh
+    Assert ($script:navCalendars.Count -eq 4) 'the candidates are not read again within a minute'
+    $script:navReadAt = [datetime]::Now.AddMinutes(-2)
+    Initialize-GuiCalendarList
+    Assert ($script:navCalendars.Count -eq 4) 'without Refresh the candidates are read only once'
+    Initialize-GuiCalendarList -Refresh
+    Assert ($script:navCalendars.Count -eq 5 -and $script:navCalendars[4].name -eq '山田') 'a calendar added in Outlook after the window opened becomes a candidate'
+    $groups.NavigationGroups = $saved
+    $script:navReadAt = [datetime]::Now.AddMinutes(-2)
+    $modules = $ns.Application.Explorer.NavigationPane.Modules
+    $modules | Add-Member -Force ScriptMethod GetNavigationModule { param($type) throw 'Outlook is not answering' }
+    Initialize-GuiCalendarList -Refresh
+    Assert ($script:navCalendars.Count -eq 5) 'when the list cannot be read again, the earlier candidates stay'
+    $modules | Add-Member -Force ScriptMethod GetNavigationModule { param($type) if ($type -eq 1) { $this.Module } else { throw 'not calendar' } }
+    $script:navReadAt = [datetime]::Now.AddMinutes(-2)
+    Initialize-GuiCalendarList -Refresh
 
     # 予定表の欄（1 つだけ選ぶ）
     Set-GuiPickerText $calWho '議室'

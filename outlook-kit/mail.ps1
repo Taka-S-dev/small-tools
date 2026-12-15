@@ -108,6 +108,22 @@ function Resolve-OlkitFolder {
     return $current
 }
 
+function Get-OlkitTableBlock($table, [int]$Max = [int]::MaxValue) {
+    # Table の行を 1000 行ずつまとめて読み、2 次元の配列のリストで返す。
+    # 1 行ずつ読むと行と列の数だけ Outlook を呼ぶので、ヒットが多いと待ち時間がそのぶん延びる
+    $blocks = New-Object System.Collections.Generic.List[object]
+    $left = $Max
+    while ($left -gt 0 -and -not $table.EndOfTable) {
+        $rows = $table.GetArray([Math]::Min(1000, $left))
+        $count = $rows.GetLength(0)
+        if ($count -eq 0) { break }
+        $blocks.Add($rows)
+        $left -= $count
+    }
+    # 配列を返すと 1 つだけのときに中身がばらされるので、リストのまま返す
+    return , $blocks
+}
+
 function Read-OlkitMailTable {
     # Table は中身を開かずに列だけ読むので速く、本文やアドレスのような許可の要る項目にも触れない
     param($Folder, [string]$Filter, [int]$Limit, [switch]$Ascending)
@@ -115,12 +131,21 @@ function Read-OlkitMailTable {
     $table.Columns.RemoveAll()
     foreach ($c in 'EntryID', 'Subject', 'SenderName', 'ReceivedTime', 'UnRead') { $null = $table.Columns.Add($c) }
     $table.Sort('[ReceivedTime]', (-not $Ascending))
+    $name = [string]$Folder.Name
     $items = New-Object System.Collections.Generic.List[object]
     $more = $false
-    while (-not $table.EndOfTable) {
-        $row = $table.GetNextRow()
-        if ($items.Count -ge $Limit) { $more = $true; break }
-        $items.Add((ConvertFrom-OlkitMailRow $row ([string]$Folder.Name)))
+    # 上限より 1 行多く読んで、ほかにもあるかを知る
+    foreach ($rows in (Get-OlkitTableBlock $table ($Limit + 1))) {
+        for ($i = 0; $i -lt $rows.GetLength(0); $i++) {
+            if ($items.Count -ge $Limit) { $more = $true; break }
+            # 2 次元の配列の添字は、ハッシュテーブルの中では書けないので先に取り出す
+            $id = [string]$rows[$i, 0]
+            $subject = [string]$rows[$i, 1]
+            $from = [string]$rows[$i, 2]
+            $received = ([datetime]$rows[$i, 3]).ToString('yyyy-MM-dd HH:mm')
+            $unread = [bool]$rows[$i, 4]
+            $items.Add([pscustomobject]@{ id = $id; subject = $subject; from = $from; received = $received; unread = $unread; folder = $name })
+        }
     }
     return [pscustomobject]@{ items = $items.ToArray(); more = $more }
 }
@@ -178,8 +203,16 @@ function Find-OlkitMail {
             if ($read.more) { $more = $true }
             foreach ($i in $read.items) { $all.Add($i) }
         }
-        $sorted = @($all | Sort-Object id -Unique | Sort-Object received -Descending)
-        if ($sorted.Count -gt $Limit) { $more = $true; $sorted = @($sorted | Select-Object -First $Limit) }
+        # フォルダが多いと数千件になるので、パイプラインを使わずに重複を除いて新しい順に並べる
+        $seen = New-Object 'System.Collections.Generic.HashSet[string]'
+        $unique = New-Object System.Collections.Generic.List[object]
+        foreach ($i in $all) { if ($seen.Add($i.id)) { $unique.Add($i) } }
+        $sorted = $unique.ToArray()
+        $keys = [string[]]@(foreach ($i in $sorted) { $i.received })
+        # [Array] と書かないと PowerShell は並べ替えない別の Sort を選ぶ
+        [Array]::Sort([Array]$keys, [Array]$sorted, [StringComparer]::Ordinal)
+        [Array]::Reverse($sorted)
+        if ($sorted.Count -gt $Limit) { $more = $true; $sorted = $sorted[0..($Limit - 1)] }
         return [pscustomobject]@{ folder = 'すべてのフォルダ'; items = $sorted; more = $more }
     }
     $target = Resolve-OlkitFolder -Namespace $Namespace -Folder $Folder
@@ -347,14 +380,16 @@ function Find-OlkitAwaitingReply {
     $table = (Resolve-OlkitFolder -Namespace $Namespace -Folder 'sent').GetTable($filter)
     $table.Columns.RemoveAll()
     foreach ($c in $columns) { $null = $table.Columns.Add($c) }
-    while (-not $table.EndOfTable) {
-        $row = $table.GetNextRow()
-        # 会議の返答や開封通知は除く
-        if (-not ([string]$row.Item('MessageClass')).StartsWith('IPM.Note')) { continue }
-        $topic = [string]$row.Item($script:OlkitPropConversationTopic)
-        $sent = [datetime]$row.Item('ReceivedTime')
-        if (-not $latestSent.ContainsKey($topic) -or $latestSent[$topic].sent -lt $sent) {
-            $latestSent[$topic] = [pscustomobject]@{ id = [string]$row.Item('EntryID'); subject = [string]$row.Item('Subject'); sent = $sent }
+    # 列は columns の順: 0 EntryID, 1 Subject, 2 ReceivedTime, 3 MessageClass, 4 話題
+    foreach ($rows in (Get-OlkitTableBlock $table)) {
+        for ($i = 0; $i -lt $rows.GetLength(0); $i++) {
+            # 会議の返答や開封通知は除く
+            if (-not ([string]$rows[$i, 3]).StartsWith('IPM.Note')) { continue }
+            $topic = [string]$rows[$i, 4]
+            $sent = [datetime]$rows[$i, 2]
+            if (-not $latestSent.ContainsKey($topic) -or $latestSent[$topic].sent -lt $sent) {
+                $latestSent[$topic] = [pscustomobject]@{ id = [string]$rows[$i, 0]; subject = [string]$rows[$i, 1]; sent = $sent }
+            }
         }
     }
 
@@ -366,11 +401,12 @@ function Find-OlkitAwaitingReply {
         $table = $f.GetTable($filter)
         $table.Columns.RemoveAll()
         foreach ($c in $columns) { $null = $table.Columns.Add($c) }
-        while (-not $table.EndOfTable) {
-            $row = $table.GetNextRow()
-            $topic = [string]$row.Item($script:OlkitPropConversationTopic)
-            $received = [datetime]$row.Item('ReceivedTime')
-            if (-not $lastReceived.ContainsKey($topic) -or $lastReceived[$topic] -lt $received) { $lastReceived[$topic] = $received }
+        foreach ($rows in (Get-OlkitTableBlock $table)) {
+            for ($i = 0; $i -lt $rows.GetLength(0); $i++) {
+                $topic = [string]$rows[$i, 4]
+                $received = [datetime]$rows[$i, 2]
+                if (-not $lastReceived.ContainsKey($topic) -or $lastReceived[$topic] -lt $received) { $lastReceived[$topic] = $received }
+            }
         }
     }
 

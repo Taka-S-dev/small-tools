@@ -46,7 +46,7 @@ function New-FakeTable([object[]]$mails, [hashtable]$log) {
         $arr = New-Object 'object[,]' $count, $names.Count
         for ($i = 0; $i -lt $count; $i++) {
             $m = $this.Rows[$this.Index + $i]
-            for ($j = 0; $j -lt $names.Count; $j++) { $arr[$i, $j] = $m.($names[$j]) }
+            for ($j = 0; $j -lt $names.Count; $j++) { $arr[$i, $j] = if ($names[$j] -eq 'http://schemas.microsoft.com/mapi/proptag/0x0070001F') { $m.ConversationTopic } else { $m.($names[$j]) } }
         }
         $this.Index += $count
         $this.Log['arrays'] = 1 + [int]$this.Log['arrays']
@@ -244,7 +244,7 @@ Assert ($found.items[0].unread -and $found.items[0].received -eq '2026-12-03 15:
 
 $log = @{ reads = 0 }
 $found = Find-OlkitMail -Namespace (New-FakeNamespace $mails $log) -Limit 2
-Assert ($found.items.Count -eq 2 -and $found.more -and $log.reads -eq 3) 'the limit stops reading one row past it and says there is more'
+Assert ($found.items.Count -eq 2 -and $found.more -and $log.reads -eq 0 -and $log.arrays -eq 1) 'the limit reads one row past it in a single block and says there is more'
 
 $log = @{ reads = 0 }
 $found = Find-OlkitMail -Namespace (New-FakeNamespace $mails $log) -Folder '受信トレイ/案件A'
@@ -507,6 +507,7 @@ $ns = New-FakeNamespace $mails @{ reads = 0 } @() @{} '' $sentMails
 $waiting = Find-OlkitAwaitingReply -Namespace $ns -Since ([datetime]'2026-11-30') -Now ([datetime]'2026-12-05 10:00')
 Assert ((($waiting.items | ForEach-Object { $_.id }) -join ',') -eq 'S2,S3,S4') 'mail without a later reply on the same topic is waiting, oldest first; meeting responses are left out'
 Assert ($waiting.items[0].days -eq 3 -and $waiting.items[2].days -eq 1) 'the days waited are counted'
+Assert ($ns.Log.reads -eq 0 -and $ns.Log.arrays -gt 0) 'waiting reads the sent and received mail in blocks, not row by row'
 $waiting = Find-OlkitAwaitingReply -Namespace $ns -Since ([datetime]'2026-11-30') -MinDays 2 -Now ([datetime]'2026-12-05 10:00')
 Assert ((($waiting.items | ForEach-Object { $_.id }) -join ',') -eq 'S2,S3') '-MinDays leaves out mail sent recently'
 $out = (& $cli waiting -Since 2026-11-30 -Now '2026-12-05 10:00' -Namespace $ns) -join "`n"

@@ -8,9 +8,11 @@ function ConvertTo-OlkitJetDate([datetime]$value) {
     return $value.ToString('g', [Globalization.CultureInfo]::CurrentCulture)
 }
 
-function Get-OlkitResponse($item) {
-    # 予定表の持ち主の会議での立場。MeetingStatus は 1 が主催、3 が受け取った会議。会議でない予定は空
-    switch ([int]$item.MeetingStatus) {
+function Get-OlkitResponse($item, $status = $null) {
+    # 予定表の持ち主の会議での立場。MeetingStatus は 1 が主催、3 が受け取った会議。会議でない予定は空。
+    # status に MeetingStatus を読んであれば、読み直さない
+    if ($null -eq $status) { $status = [int]$item.MeetingStatus }
+    switch ($status) {
         1 { return '主催' }
         3 {
             switch ([int]$item.ResponseStatus) {
@@ -24,27 +26,31 @@ function Get-OlkitResponse($item) {
     return ''
 }
 
-function Test-OlkitCanceled($item) {
+function Test-OlkitCanceled([int]$Status) {
     # MeetingStatus の 5 は主催者として中止した会議、7 は中止の知らせを受け取った会議
-    return [int]$item.MeetingStatus -in 5, 7
+    return $Status -in 5, 7
 }
 
-function ConvertFrom-OlkitEvent($item) {
-    $private = [int]$item.Sensitivity -eq 2
+function ConvertFrom-OlkitEvent($item, [hashtable]$Known = @{}) {
+    # 項目を読むたびに Outlook を呼ぶので、1 回ずつだけ読む。Known に読んであるもの（Start・Subject・Location・MeetingStatus）は使い回す
+    $start = if ($Known.ContainsKey('Start')) { $Known.Start } else { [datetime]$item.Start }
+    $subject = if ($Known.ContainsKey('Subject')) { $Known.Subject } else { [string]$item.Subject }
+    $location = if ($Known.ContainsKey('Location')) { $Known.Location } else { [string]$item.Location }
+    $status = if ($Known.ContainsKey('MeetingStatus')) { $Known.MeetingStatus } else { [int]$item.MeetingStatus }
     $busy = $script:OlkitBusyText[[int]$item.BusyStatus]
     if (-not $busy) { $busy = '不明' }
     return [pscustomobject]@{
         id        = [string]$item.EntryID
-        subject   = [string]$item.Subject
-        start     = ([datetime]$item.Start).ToString('yyyy-MM-dd HH:mm')
+        subject   = $subject
+        start     = $start.ToString('yyyy-MM-dd HH:mm')
         end       = ([datetime]$item.End).ToString('yyyy-MM-dd HH:mm')
         allDay    = [bool]$item.AllDayEvent
-        location  = [string]$item.Location
+        location  = $location
         busy      = $busy
         recurring = [bool]$item.IsRecurring
-        private   = $private
-        response  = Get-OlkitResponse $item
-        canceled  = Test-OlkitCanceled $item
+        private   = [int]$item.Sensitivity -eq 2
+        response  = Get-OlkitResponse $item $status
+        canceled  = Test-OlkitCanceled $status
         overlaps  = $false
     }
 }
@@ -186,16 +192,21 @@ function Find-OlkitEvent {
     $more = $false
     $item = $found.GetFirst()
     while ($null -ne $item) {
-        if ([datetime]$item.Start -ge $Until) { break }
+        # 予定 1 件ごとに Outlook を呼ぶので、同じ項目は 1 回だけ読んで使い回す
+        $known = @{ Start = [datetime]$item.Start }
+        if ($known.Start -ge $Until) { break }
+        $known.Subject = [string]$item.Subject
+        $known.Location = [string]$item.Location
         # 繰り返しを含めた Restrict には語の条件を足せないので、ここで絞る
-        $hit = Test-OlkitMatch $matcher (ConvertTo-OlkitSearchKey "$([string]$item.Subject)`t$([string]$item.Location)")
-        if ($hit -and -not $IncludeCanceled) { $hit = -not (Test-OlkitCanceled $item) }
+        $hit = Test-OlkitMatch $matcher (ConvertTo-OlkitSearchKey "$($known.Subject)`t$($known.Location)")
+        if ($hit) { $known.MeetingStatus = [int]$item.MeetingStatus }
+        if ($hit -and -not $IncludeCanceled) { $hit = -not (Test-OlkitCanceled $known.MeetingStatus) }
         if ($hit -and $Upcoming) {
-            $hit = [datetime]$item.Start -ge $Since -and -not [bool]$item.AllDayEvent -and (Get-OlkitResponse $item) -ne '辞退'
+            $hit = $known.Start -ge $Since -and -not [bool]$item.AllDayEvent -and (Get-OlkitResponse $item $known.MeetingStatus) -ne '辞退'
         }
         if ($hit) {
             if ($events.Count -ge $Limit) { $more = $true; break }
-            $events.Add((ConvertFrom-OlkitEvent $item))
+            $events.Add((ConvertFrom-OlkitEvent $item $known))
         }
         $item = $found.GetNext()
     }
